@@ -1,3 +1,8 @@
+// ==============================================================================
+// SCRIPT DE ARRANQUE LOCAL EN 1 TERMINAL (npm run dev)
+// Levanta en paralelo los 3 microservicios + el API Gateway + el Frontend React
+// con etiquetas de colores para desarrollo rápido en el computador del estudiante.
+// ==============================================================================
 import { execSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
@@ -11,6 +16,7 @@ const composeMongoHosts = new Set([
   'recommendations-mongo',
 ]);
 
+// Función auxiliar: si el .env tiene nombres de Docker (catalog-mongo), los cambia a 127.0.0.1 para correr local
 function getLocalMongoUri(configuredUri, fallbackUri) {
   const uri = configuredUri || fallbackUri;
   const parsedUri = new URL(uri);
@@ -20,6 +26,7 @@ function getLocalMongoUri(configuredUri, fallbackUri) {
   return parsedUri.toString();
 }
 
+// Función auxiliar: comprueba si MongoDB está encendido antes de lanzar los microservicios
 function canConnectToLocalMongo(uri) {
   const { hostname, port } = new URL(uri);
   if (hostname !== 'localhost' && hostname !== '127.0.0.1') {
@@ -44,6 +51,7 @@ function canConnectToLocalMongo(uri) {
   });
 }
 
+// Función auxiliar: lee el archivo .env de la raíz para compartir JWT_SECRET y URIs de MongoDB
 function loadDotEnv() {
   const envPath = resolve(rootDir, '.env');
   const parsed = {};
@@ -230,6 +238,7 @@ function prefixLines(tag, color, stream, target) {
   });
 }
 
+// Función para arrancar cada servicio y reiniciarlo automáticamente si se llega a caer
 function launchService(svc) {
   const child = spawn(svc.command, svc.args, {
     cwd: svc.cwd,
@@ -261,6 +270,7 @@ for (const svc of services) {
   launchService(svc);
 }
 
+// Función de apagado limpio: al presionar Ctrl+C cierra todos los procesos hijos a la vez
 function shutdown() {
   isShuttingDown = true;
   console.log('\n🛑 Deteniendo todos los servicios de Univalle Shop...');

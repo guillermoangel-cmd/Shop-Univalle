@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
+import { AdjustProductStockUseCase } from './application/use-cases/adjust-product-stock.use-case.js';
 import { CreateProductUseCase } from './application/use-cases/create-product.use-case.js';
 import { CreateCategoryUseCase } from './application/use-cases/create-category.use-case.js';
 import { ListCategoriesUseCase } from './application/use-cases/list-categories.use-case.js';
@@ -109,6 +110,12 @@ import {
 			useFactory: (products: ProductRepository, categories: CategoryRepository) =>
 				new UpdateProductUseCase(products, categories),
 			inject: [PRODUCT_REPOSITORY, CATEGORY_REPOSITORY],
+		},
+		{
+			provide: AdjustProductStockUseCase,
+			useFactory: (products: ProductRepository) =>
+				new AdjustProductStockUseCase(products),
+			inject: [PRODUCT_REPOSITORY],
 		},
 		{
 			provide: CountImageReferencesUseCase,

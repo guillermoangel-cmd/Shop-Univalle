@@ -12,6 +12,7 @@ import {
 	Req,
 	UseGuards,
 } from '@nestjs/common';
+import { AdjustProductStockUseCase } from '../../application/use-cases/adjust-product-stock.use-case.js';
 import { CreateProductUseCase } from '../../application/use-cases/create-product.use-case.js';
 import { CountImageReferencesUseCase } from '../../application/use-cases/count-image-references.use-case.js';
 import { CleanupProductImageUseCase } from '../../application/use-cases/cleanup-product-image.use-case.js';
@@ -39,6 +40,7 @@ export class ProductsController {
 		private readonly listProducts: ListProductsUseCase,
 		private readonly setProductActive: SetProductActiveUseCase,
 		private readonly updateProduct: UpdateProductUseCase,
+		private readonly adjustProductStock: AdjustProductStockUseCase,
 		private readonly countImageReferencesUseCase: CountImageReferencesUseCase,
 		private readonly cleanupProductImageUseCase: CleanupProductImageUseCase,
 	) {}
@@ -134,6 +136,27 @@ export class ProductsController {
 		const product = await this.setProductActive.execute(id, false);
 		if (!product) throw new NotFoundException('Product not found');
 		return product;
+	}
+
+	@Patch(':id/stock')
+	@UseGuards(CatalogAuthGuard)
+	async adjustStock(
+		@Param('id') id: string,
+		@Body() input: { delta?: unknown },
+	) {
+		try {
+			const product = await this.adjustProductStock.execute(
+				id,
+				Number(input?.delta),
+			);
+			if (!product) throw new NotFoundException('Product not found');
+			return product;
+		} catch (error) {
+			if (error instanceof InvalidProductError) {
+				throw new BadRequestException(error.message);
+			}
+			throw error;
+		}
 	}
 
 	@Patch(':id')

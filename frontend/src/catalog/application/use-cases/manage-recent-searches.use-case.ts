@@ -1,7 +1,11 @@
 import type { RecentSearchesPort } from '../../domain/ports/recent-searches.port'
 
 export class ManageRecentSearchesUseCase {
-  constructor(private readonly recentSearches: RecentSearchesPort) {}
+  private readonly recentSearches: RecentSearchesPort
+
+  constructor(recentSearches: RecentSearchesPort) {
+    this.recentSearches = recentSearches
+  }
 
   list(scope: string) {
     return this.recentSearches.list(scope)

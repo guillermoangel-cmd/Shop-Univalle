@@ -3,8 +3,11 @@ import { listStoreProfiles, type StoreProfile } from '../../api/usersApi'
 import CatalogSearchBar from '../../components/catalog-search/CatalogSearchBar'
 import UnivalleFooter from '../../components/footer/UnivalleFooter'
 import type { Product } from '../../types/product'
-import { parseProductMetadata } from '../../utils/productAttributes'
-import type { CatalogCategory } from './AdminCatalogPanel'
+import {
+  FIXED_CATEGORIES,
+  getCategoryConfig,
+  parseProductMetadata,
+} from '../../utils/productAttributes'
 import RecommendationsPanel from './RecommendationsPanel'
 import './CatalogPage.css'
 
@@ -17,16 +20,6 @@ const copFormatter = new Intl.NumberFormat('es-CO', {
 function formatPrice(value: number): string {
   return copFormatter.format(value).replace(/\s+/g, '')
 }
-
-const BASE_CATEGORIES = [
-  'Todos',
-  'Ropa',
-  'Accesorios',
-  'Libros',
-  'Papelería',
-  'Tecnología',
-  'Otros',
-]
 
 type PriceFilter = 'all' | 'under20k' | '20kTo50k' | '50kTo100k' | 'over100k'
 type SortOption = 'relevant' | 'priceAsc' | 'priceDesc' | 'nameAsc'
@@ -91,12 +84,12 @@ function CatalogPage({
   userName,
   selectedStoreId,
   onOpenProfile,
+  onOpenManage,
   onOpenStore,
   onOpenModeration,
   onLogout,
 }: CatalogPageProps) {
   const [products, setProducts] = useState<Product[]>([])
-  const [categories, setCategories] = useState<CatalogCategory[]>([])
   const [profiles, setProfiles] = useState<StoreProfile[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -111,12 +104,11 @@ function CatalogPage({
 
   // Detailed Product Inspection Modal State
   const [inspectedProduct, setInspectedProduct] = useState<Product | null>(null)
-  const [selectedSize, setSelectedSize] = useState<string>('')
+  const [selectedOption, setSelectedOption] = useState<string>('')
   const [detailQuantity, setDetailQuantity] = useState<number>(1)
   const [detailFeedback, setDetailFeedback] = useState<string>('')
 
   const isAdmin = role === 'ADMINISTRATIVO' || role === 'ADMINISTRADOR'
-
   const deferredSearch = useDeferredValue(normalizeText(search))
 
   useEffect(() => {
@@ -128,16 +120,12 @@ function CatalogPage({
         const query = selectedStoreId
           ? `?profileId=${encodeURIComponent(selectedStoreId)}`
           : ''
-        const [productResponse, categoryResponse, profileData] =
-          await Promise.all([
-            fetch(`/api/products${query}`, { signal: controller.signal }).catch(
-              () => null,
-            ),
-            fetch(`/api/categories${query}`, {
-              signal: controller.signal,
-            }).catch(() => null),
-            listStoreProfiles().catch(() => [] as StoreProfile[]),
-          ])
+        const [productResponse, profileData] = await Promise.all([
+          fetch(`/api/products${query}`, { signal: controller.signal }).catch(
+            () => null,
+          ),
+          listStoreProfiles().catch(() => [] as StoreProfile[]),
+        ])
 
         let fetchedProducts: Product[] = []
         if (productResponse && productResponse.ok) {
@@ -159,17 +147,8 @@ function CatalogPage({
           }
         }
 
-        let fetchedCategories: CatalogCategory[] = []
-        if (categoryResponse && categoryResponse.ok) {
-          const rawCategories: unknown = await categoryResponse.json()
-          if (Array.isArray(rawCategories)) {
-            fetchedCategories = rawCategories as CatalogCategory[]
-          }
-        }
-
         startTransition(() => {
           setProducts(fetchedProducts)
-          setCategories(fetchedCategories)
           setProfiles(profileData)
         })
         setError('')
@@ -189,28 +168,33 @@ function CatalogPage({
     return () => controller.abort()
   }, [selectedStoreId, userId, userName])
 
-  const dynamicCategoryNames = categories
-    .map((item) => item.name)
-    .filter(
-      (name) =>
-        !BASE_CATEGORIES.some(
-          (base) => normalizeText(base) === normalizeText(name),
-        ),
-    )
+  const sidebarCategories = [
+    'Todos',
+    ...FIXED_CATEGORIES.map((category) => category.name),
+  ]
 
-  const sidebarCategories = [...BASE_CATEGORIES, ...dynamicCategoryNames]
-  const recommendationCategories = [
-    ...new Set([
-      ...categories
-        .filter((category) => category.active !== false)
-        .map((category) => category.name.trim())
-        .filter(Boolean),
+  const recommendationCategories = (() => {
+    const unique: string[] = []
+    const seen = new Set<string>()
+    for (const raw of [
+      ...FIXED_CATEGORIES.map((category) => category.name),
       ...products
         .filter((product) => product.active !== false && product.stock > 0)
         .map((product) => product.category.trim())
         .filter(Boolean),
-    ]),
-  ]
+    ]) {
+      const key = normalizeText(raw)
+      if (!seen.has(key)) {
+        seen.add(key)
+        unique.push(raw)
+      }
+    }
+    return unique
+  })()
+
+  const activeStoreFilterProfile = selectedStoreId
+    ? profiles.find((profile) => profile.id === selectedStoreId) ?? null
+    : null
 
   const getSellerName = (product: Product): string => {
     const store = profiles.find((p) => p.id === product.profileId)
@@ -277,26 +261,28 @@ function CatalogPage({
   const openProductInspector = (product: Product) => {
     const meta = parseProductMetadata(product.description, product.category)
     setInspectedProduct(product)
-    setSelectedSize(meta.sizes[0] ?? '')
+    setSelectedOption(meta.sizes[0] ?? '')
     setDetailQuantity(1)
     setDetailFeedback('')
   }
 
   const handleAddClick = async (
     product: Product,
-    chosenSize?: string,
+    chosenOption?: string,
     qty = 1,
   ) => {
     setAddingId(product.id)
+    setError('')
     try {
       const store = profiles.find((profile) => profile.id === product.profileId)
       const sellerName = getSellerName(product)
+      const catConfig = getCategoryConfig(product.category)
       const meta = parseProductMetadata(product.description, product.category)
-      const sizeToUse = chosenSize ?? meta.sizes[0] ?? ''
+      const optionToUse = chosenOption ?? meta.sizes[0] ?? ''
 
       const variantParts: string[] = [`Vendedor: ${sellerName}`]
-      if (sizeToUse) {
-        variantParts.push(`Talla/Medida: ${sizeToUse}`)
+      if (optionToUse) {
+        variantParts.push(`${catConfig.optionMetadataKey}: ${optionToUse}`)
       }
       if (meta.specs.length > 0) {
         variantParts.push(
@@ -317,15 +303,18 @@ function CatalogPage({
 
       if (inspectedProduct?.id === product.id) {
         setDetailFeedback(
-          `¡Agregado al carrito! (${qty} und.${sizeToUse ? ` · Talla ${sizeToUse}` : ''})`,
+          `¡Agregado al carrito! (${qty} und.${optionToUse ? ` · ${optionToUse}` : ''})`,
         )
       }
     } catch (cause) {
-      setError(
+      const msg =
         cause instanceof Error
           ? cause.message
-          : 'No se pudo agregar el producto.',
-      )
+          : 'No se pudo agregar el producto.'
+      setError(msg)
+      if (inspectedProduct?.id === product.id) {
+        setDetailFeedback(msg)
+      }
     } finally {
       setAddingId(null)
     }
@@ -336,10 +325,6 @@ function CatalogPage({
     : role === 'DOCENTE'
       ? 'Docente'
       : 'Estudiante'
-
-  const activeStoreFilterProfile = selectedStoreId
-    ? profiles.find((p) => p.id === selectedStoreId)
-    : null
 
   const inspectedMeta = inspectedProduct
     ? parseProductMetadata(
@@ -376,6 +361,7 @@ function CatalogPage({
             setSelectedCategory('Todos')
             setPriceFilter('all')
             setSearch('')
+            setOnlyInStock(false)
             setCurrentPage(1)
           }}
         >
@@ -407,7 +393,7 @@ function CatalogPage({
             className="uv-header-icon-btn"
             onClick={onOpenProfile}
             aria-label="Mi perfil"
-            title="Mi perfil, direcciones e historial de pedidos"
+            title="Mi perfil, direcciones, gestión e historial de pedidos"
           >
             <svg
               width="19"
@@ -460,14 +446,7 @@ function CatalogPage({
 
       {/* Main Content */}
       <main className="uv-catalog-main">
-        {!selectedStoreId && (
-          <RecommendationsPanel
-            accessToken={accessToken}
-            categories={recommendationCategories}
-            onOpenStore={onOpenStore}
-          />
-        )}
-        {/* Compact & Modern Catalog View Switcher Bar */}
+        {/* Compact Catalog View Switcher Bar + Direct "Crear Producto" Button */}
         <div className="uv-catalog-switcher-bar">
           <div className="uv-catalog-switcher-left">
             <span className="uv-switcher-dot" aria-hidden="true" />
@@ -532,6 +511,27 @@ function CatalogPage({
                 </svg>
                 <span>Mi Tienda</span>
               </button>
+
+              <button
+                type="button"
+                className="uv-segment-btn"
+                onClick={onOpenManage}
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <line x1="12" y1="5" x2="12" y2="19" />
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                </svg>
+                <span>Crear Producto</span>
+              </button>
             </div>
 
             {isAdmin && (
@@ -546,13 +546,28 @@ function CatalogPage({
           </div>
         </div>
 
-        {error && (
-          <p className="catalog-message error" role="alert">
-            {error}
-          </p>
+        {!selectedStoreId && (
+          <RecommendationsPanel
+            accessToken={accessToken}
+            categories={recommendationCategories}
+            onOpenStore={onOpenStore}
+          />
         )}
 
-        {/* Enhanced Search Engine Bar */}
+        {error && (
+          <div className="catalog-message error" role="alert">
+            <span>{error}</span>
+            <button
+              type="button"
+              className="uv-crud-feedback-close"
+              onClick={() => setError('')}
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
+        {/* Search Engine Bar (connected to search-service) */}
         <div className="uv-search-container">
           <CatalogSearchBar
             key={userId}
@@ -734,8 +749,8 @@ function CatalogPage({
                   </strong>
                   <p>
                     {products.length === 0
-                      ? 'Usa el botón de Gestión CRUD para crear categorías y publicar tus primeros productos.'
-                      : 'Prueba seleccionando otra categoría, vendedor o término de búsqueda.'}
+                      ? 'Usa el botón "+ Crear Producto" para publicar tu primer producto en la tienda.'
+                      : 'Prueba seleccionando otra categoría, rango de precio o vendedor.'}
                   </p>
                 </div>
               ) : (
@@ -826,9 +841,7 @@ function CatalogPage({
                       <button
                         type="button"
                         className="uv-add-cart-btn"
-                        disabled={
-                          product.stock < 1 || addingId === product.id
-                        }
+                        disabled={product.stock < 1 || addingId === product.id}
                         onClick={() => void handleAddClick(product)}
                       >
                         {addingId === product.id
@@ -972,7 +985,7 @@ function CatalogPage({
                 </div>
               </div>
 
-              {/* Right: Complete Product Info, Sizes, Specs & Add to Cart */}
+              {/* Right: Complete Product Info, Category Characteristics, Specs & Add to Cart */}
               <div className="uv-detail-info">
                 <div className="uv-detail-badges">
                   <span className="uv-detail-cat-badge">
@@ -1000,22 +1013,24 @@ function CatalogPage({
                   </span>
                 </div>
 
-                {/* Size / Variant Selector */}
+                {/* Dynamic Option Selector (Sizes, Materials, Book Subject, Food Portion, etc.) */}
                 {inspectedMeta.sizes.length > 0 && (
                   <div className="uv-detail-section">
                     <div className="uv-detail-section-label">
-                      <span>SELECCIONA TALLA / MEDIDA:</span>
-                      <strong>{selectedSize || inspectedMeta.sizes[0]}</strong>
+                      <span>{inspectedMeta.optionLabel}</span>
+                      <strong>
+                        {selectedOption || inspectedMeta.sizes[0]}
+                      </strong>
                     </div>
                     <div className="uv-size-chips-row">
-                      {inspectedMeta.sizes.map((size) => (
+                      {inspectedMeta.sizes.map((option) => (
                         <button
-                          key={size}
+                          key={option}
                           type="button"
-                          className={`uv-size-chip large ${selectedSize === size ? 'active' : ''}`}
-                          onClick={() => setSelectedSize(size)}
+                          className={`uv-size-chip large ${selectedOption === option ? 'active' : ''}`}
+                          onClick={() => setSelectedOption(option)}
                         >
-                          {size}
+                          {option}
                         </button>
                       ))}
                     </div>
@@ -1090,7 +1105,7 @@ function CatalogPage({
                     onClick={() =>
                       void handleAddClick(
                         inspectedProduct,
-                        selectedSize || inspectedMeta.sizes[0],
+                        selectedOption || inspectedMeta.sizes[0],
                         detailQuantity,
                       )
                     }
@@ -1164,6 +1179,8 @@ function CatalogPage({
         onExploreClick={() => {
           setSelectedCategory('Todos')
           setPriceFilter('all')
+          setSearch('')
+          setOnlyInStock(false)
           setCurrentPage(1)
           window.scrollTo({ top: 0, behavior: 'smooth' })
         }}
