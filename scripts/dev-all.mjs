@@ -13,6 +13,7 @@ const composeMongoHosts = new Set([
   'recommendations-mongo',
 ]);
 
+// Función auxiliar: si el .env tiene nombres de Docker (catalog-mongo), los cambia a 127.0.0.1 para correr local
 function getLocalMongoUri(configuredUri, fallbackUri) {
   const uri = configuredUri || fallbackUri;
   const parsedUri = new URL(uri);
@@ -22,6 +23,7 @@ function getLocalMongoUri(configuredUri, fallbackUri) {
   return parsedUri.toString();
 }
 
+// Función auxiliar: comprueba si MongoDB está encendido antes de lanzar los microservicios
 function canConnectToLocalMongo(uri) {
   const { hostname, port } = new URL(uri);
   if (hostname !== 'localhost' && hostname !== '127.0.0.1') {
@@ -46,6 +48,7 @@ function canConnectToLocalMongo(uri) {
   });
 }
 
+// Función auxiliar: lee el archivo .env de la raíz para compartir JWT_SECRET y URIs de MongoDB
 function loadDotEnv() {
   const envPath = resolve(rootDir, '.env');
   const parsed = {};
@@ -264,6 +267,7 @@ function prefixLines(tag, color, stream, target) {
   });
 }
 
+// Función para arrancar cada servicio y reiniciarlo automáticamente si se llega a caer
 function launchService(svc) {
   const state = serviceStates.get(svc.id);
   if (!state.enabled || isShuttingDown || state.child) return;

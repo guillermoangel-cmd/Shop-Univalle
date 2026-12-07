@@ -37,6 +37,7 @@ interface CartPageProps {
   accessToken: string
   onBackToCatalog: () => void
   onOpenProfile: () => void
+  onOpenHistory?: () => void
   onGoToLogin: () => void
   onLogout: () => void
   onUpdateQuantity: (productId: string, quantity: number) => void
@@ -69,6 +70,7 @@ function CartPage({
   accessToken,
   onBackToCatalog,
   onOpenProfile,
+  onOpenHistory,
   onGoToLogin,
   onLogout,
   onUpdateQuantity,
@@ -100,6 +102,37 @@ function CartPage({
     number | null
   >(null)
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('PSE')
+  const [stockByProductId, setStockByProductId] = useState<
+    Record<string, number>
+  >({})
+
+  useEffect(() => {
+    let active = true
+    void fetch('/api/products')
+      .then(async (res) => {
+        if (!res.ok) return []
+        const data = (await res.json()) as unknown
+        return Array.isArray(data)
+          ? (data as { id?: string; stock?: number }[])
+          : []
+      })
+      .then((list) => {
+        if (!active) return
+        const nextMap: Record<string, number> = {}
+        for (const item of list) {
+          if (typeof item.id === 'string' && typeof item.stock === 'number') {
+            nextMap[item.id] = item.stock
+          }
+        }
+        setStockByProductId(nextMap)
+      })
+      .catch(() => {
+        // Keep empty stock map if catalog cannot be reached; backend gateway still enforces limits.
+      })
+    return () => {
+      active = false
+    }
+  }, [cart.items.length])
 
   const selectedAddressObj =
     customerAddresses.find((item) => item.id === selectedAddressId) ?? null
@@ -220,6 +253,19 @@ function CartPage({
         setLastOrder(createdOrder.order)
         setLastPayment(createdOrder.payment ?? null)
         setPaymentError(createdOrder.paymentError ?? '')
+        void fetch('/api/products')
+          .then(async (res) => (res.ok ? ((await res.json()) as unknown) : []))
+          .then((data) => {
+            if (!Array.isArray(data)) return
+            const nextMap: Record<string, number> = {}
+            for (const entry of data as { id?: string; stock?: number }[]) {
+              if (typeof entry.id === 'string' && typeof entry.stock === 'number') {
+                nextMap[entry.id] = entry.stock
+              }
+            }
+            setStockByProductId(nextMap)
+          })
+          .catch(() => {})
       }
     } catch (error) {
       setPromoMessage({
@@ -441,7 +487,7 @@ function CartPage({
               <button
                 type="button"
                 className="uv-btn-outline"
-                onClick={onOpenProfile}
+                onClick={onOpenHistory ?? onOpenProfile}
               >
                 Ver en Mi Historial
               </button>
@@ -595,31 +641,56 @@ function CartPage({
                         {formatPrice(item.price * item.quantity)}
                       </span>
 
-                      <div className="uv-qty-control">
-                        <button
-                          type="button"
-                          className="uv-qty-btn"
-                          disabled={item.quantity <= 1}
-                          onClick={() =>
-                            onUpdateQuantity(item.productId, item.quantity - 1)
-                          }
-                          aria-label={`Disminuir cantidad de ${item.name}`}
-                        >
-                          −
-                        </button>
-                        <span className="uv-qty-value">
-                          {padTwoDigits(item.quantity)}
-                        </span>
-                        <button
-                          type="button"
-                          className="uv-qty-btn"
-                          onClick={() =>
-                            onUpdateQuantity(item.productId, item.quantity + 1)
-                          }
-                          aria-label={`Aumentar cantidad de ${item.name}`}
-                        >
-                          +
-                        </button>
+                      <div className="uv-qty-block">
+                        <div className="uv-qty-control">
+                          <button
+                            type="button"
+                            className="uv-qty-btn"
+                            disabled={item.quantity <= 1}
+                            onClick={() =>
+                              onUpdateQuantity(
+                                item.productId,
+                                item.quantity - 1,
+                              )
+                            }
+                            aria-label={`Disminuir cantidad de ${item.name}`}
+                          >
+                            −
+                          </button>
+                          <span className="uv-qty-value">
+                            {padTwoDigits(item.quantity)}
+                          </span>
+                          <button
+                            type="button"
+                            className="uv-qty-btn"
+                            disabled={
+                              stockByProductId[item.productId] !== undefined &&
+                              item.quantity >= stockByProductId[item.productId]
+                            }
+                            onClick={() =>
+                              onUpdateQuantity(
+                                item.productId,
+                                item.quantity + 1,
+                              )
+                            }
+                            aria-label={`Aumentar cantidad de ${item.name}`}
+                            title={
+                              stockByProductId[item.productId] !== undefined &&
+                              item.quantity >= stockByProductId[item.productId]
+                                ? `Máximo disponible: ${stockByProductId[item.productId]}`
+                                : 'Aumentar cantidad'
+                            }
+                          >
+                            +
+                          </button>
+                        </div>
+                        {stockByProductId[item.productId] !== undefined && (
+                          <span className="uv-stock-limit-caption">
+                            {item.quantity >= stockByProductId[item.productId]
+                              ? `Límite: ${stockByProductId[item.productId]} disp.`
+                              : `${stockByProductId[item.productId]} en stock`}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </article>
@@ -820,23 +891,24 @@ function CartPage({
               </p>
             </div>
 
-            <button
-              type="button"
-              className="uv-checkout-primary-btn"
-              disabled={summary.totalItems === 0 || submitting}
-              onClick={() => void handleProcessCheckout('AUTHENTICATED')}
-            >
-              {submitting ? 'PROCESANDO...' : 'PROCEDER AL PAGO'}
-            </button>
-
-            <button
-              type="button"
-              className="uv-checkout-guest-btn"
-              disabled={summary.totalItems === 0 || submitting}
-              onClick={() => void handleProcessCheckout('GUEST')}
-            >
-              CHECKOUT COMO INVITADO
-            </button>
+            {isAuthenticated ? (
+              <button
+                type="button"
+                className="uv-checkout-primary-btn"
+                disabled={summary.totalItems === 0 || submitting}
+                onClick={() => void handleProcessCheckout('AUTHENTICATED')}
+              >
+                {submitting ? 'PROCESANDO...' : 'PROCEDER AL PAGO'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="uv-checkout-primary-btn"
+                onClick={onGoToLogin}
+              >
+                INICIAR SESIÓN PARA COMPRAR
+              </button>
+            )}
           </aside>
         </div>
       </main>

@@ -40,6 +40,7 @@ describe('CheckoutOrderUseCase', () => {
       },
       findByUserId: async () => savedOrders,
       findById: async () => null,
+      updateStatus: async () => null,
       markPaidById: async () => null,
     };
 

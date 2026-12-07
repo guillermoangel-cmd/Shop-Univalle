@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import {
   fetchCustomerOrders,
   processOrderPayment,
+  updateCustomerOrderStatus,
 } from '../../api/ordersApi'
 import {
   addCustomerAddress,
@@ -43,6 +44,7 @@ interface ProfilePageProps {
   onBack: () => void
   onOpenProfile?: () => void
   onOpenHistory?: () => void
+  onOpenMyProducts?: () => void
   onOpenCart?: () => void
   onOpenManage?: () => void
   onOpenModeration?: () => void
@@ -62,6 +64,7 @@ function ProfilePage({
   onBack,
   onOpenProfile,
   onOpenHistory,
+  onOpenMyProducts,
   onOpenCart,
   onOpenManage,
   onOpenModeration,
@@ -76,6 +79,7 @@ function ProfilePage({
   const [storeProfile, setStoreProfile] = useState<StoreProfile | null>(null)
   const [orders, setOrders] = useState<OrderReceipt[]>([])
   const [ordersLoading, setOrdersLoading] = useState(false)
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null)
 
   const [nickname, setNickname] = useState('')
   const [storeAddress, setStoreAddress] = useState('')
@@ -311,6 +315,33 @@ function ProfilePage({
     }
   }
 
+  async function handleCancelOrder(orderId: string) {
+    setCancellingOrderId(orderId)
+    setError('')
+    setMessage('')
+    try {
+      const updated = await updateCustomerOrderStatus(
+        orderId,
+        'CANCELLED',
+        accessToken,
+      )
+      setOrders((prev) =>
+        prev.map((order) => (order.id === orderId ? updated : order)),
+      )
+      setMessage(
+        `Pedido #${updated.orderNumber} cancelado y existencias restauradas al inventario del catálogo.`,
+      )
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'No se pudo cancelar el pedido.',
+      )
+    } finally {
+      setCancellingOrderId(null)
+    }
+  }
+
   const displayName = user?.name || userName
   const displayEmail = user?.email || userEmail
 
@@ -351,13 +382,22 @@ function ProfilePage({
           >
             HISTORIAL ({orders.length})
           </button>
+          {onOpenMyProducts && (
+            <button
+              type="button"
+              className="uv-header-tab"
+              onClick={onOpenMyProducts}
+            >
+              MIS PRODUCTOS
+            </button>
+          )}
           {onOpenManage && (
             <button
               type="button"
               className="uv-header-tab"
               onClick={onOpenManage}
             >
-              GESTIÓN
+              CREAR PRODUCTO
             </button>
           )}
           {isAdmin && onOpenModeration && (
@@ -783,7 +823,9 @@ function ProfilePage({
                           </span>
                         </div>
                         <div className="uv-order-header-right">
-                          <span className="uv-status-badge active">
+                          <span
+                            className={`uv-status-badge ${order.status === 'CANCELLED' ? 'inactive' : 'active'}`}
+                          >
                             {order.status === 'PAID'
                               ? 'PAGADO'
                               : order.status === 'CANCELLED'
@@ -793,6 +835,21 @@ function ProfilePage({
                           <strong className="uv-order-total-highlight">
                             {formatPrice(order.totalFinal)}
                           </strong>
+                          {order.status === 'PENDING_PAYMENT' && order.id && (
+                            <button
+                              type="button"
+                              className="uv-crud-btn danger"
+                              disabled={
+                                cancellingOrderId === order.id ||
+                                payingOrderId !== null
+                              }
+                              onClick={() => void handleCancelOrder(order.id!)}
+                            >
+                              {cancellingOrderId === order.id
+                                ? 'Cancelando...'
+                                : 'Cancelar pedido'}
+                            </button>
+                          )}
                         </div>
                       </div>
 

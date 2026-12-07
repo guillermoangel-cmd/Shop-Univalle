@@ -24,6 +24,7 @@ describe('CreateProductUseCase', () => {
 		update: jest.fn<ProductRepository['update']>(),
 		save: jest.fn<ProductRepository['save']>(async (product) => product),
 		setActive: jest.fn<ProductRepository['setActive']>(),
+		adjustStock: jest.fn<ProductRepository['adjustStock']>(),
 	};
 	const useCase = new CreateProductUseCase(products, categories);
 

@@ -1,19 +1,51 @@
+# ==============================================================================
+# DOCKER COMPOSE - SHOP UNIVALLE
+# ------------------------------------------------------------------------------
+# Este archivo es el "botón de encendido" de toda la infraestructura del proyecto.
+# Con un solo comando (docker compose up --build) levanta todos los contenedores:
+#   1. frontend                      -> Página web en React servida por Nginx (puerto 8080)
+#   2. api-gateway                   -> Puerta única de entrada para todas las peticiones (puerto 3000)
+#   3. catalog-service / mongo       -> Microservicio de Catálogo y su BD MongoDB
+#   4. user-service / mongo          -> Microservicio de Usuarios y su BD MongoDB
+#   5. orders-service / mongo        -> Microservicio de Pedidos y su BD MongoDB
+#   6. payments-service / mongo      -> Microservicio de Pagos y su BD MongoDB
+#   7. recommendation-service / mongo -> Microservicio de Recomendaciones y su BD MongoDB
+#   8. search-service                -> Microservicio Motor de Búsqueda
+#
+# Patrón aplicado: "Database-per-Service" (cada microservicio tiene su propia BD).
+# Ningún microservicio puede conectarse directamente a la base de datos de otro.
+# ==============================================================================
+
 services:
+  # ----------------------------------------------------------------------------
+  # 1. FRONTEND (React + Nginx)
+  # Compila la interfaz de usuario y la publica en http://localhost:8080.
+  # Nginx además redirige /api/* y /uploads/* hacia el contenedor api-gateway.
+  # ----------------------------------------------------------------------------
   frontend:
     build:
       context: ./frontend
     ports:
+      # Puerto externo 8080 (en tu PC) -> Puerto interno 80 (Nginx en el contenedor)
       - "${FRONTEND_PORT:-8080}:80"
     depends_on:
+      # Espera a que el API Gateway esté creado antes de arrancar
       - api-gateway
 
+  # ----------------------------------------------------------------------------
+  # 2. API GATEWAY (NestJS - Puerta única de entrada)
+  # Recibe TODAS las peticiones del frontend y las reparte a los 3 microservicios.
+  # También guarda imágenes subidas y coordina el stock al comprar o cancelar.
+  # ----------------------------------------------------------------------------
   api-gateway:
     build:
       context: ./api-gateway
     environment:
       NODE_ENV: production
       PORT: 3000
+      # Clave secreta compartida para verificar tokens JWT (obligatoria en .env)
       JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en el archivo .env}
+      # Direcciones internas de Docker (usan el nombre del servicio, NO localhost)
       CATALOG_SERVICE_URL: ${CATALOG_SERVICE_URL:-http://catalog-service:3000}
       USER_SERVICE_URL: ${USER_SERVICE_URL:-http://user-service:3000}
       ORDERS_SERVICE_URL: ${ORDERS_SERVICE_URL:-http://orders-service:3000}
@@ -21,10 +53,13 @@ services:
       RECOMMENDATIONS_SERVICE_URL: ${RECOMMENDATIONS_SERVICE_URL:-http://recommendation-service:3000}
       SEARCH_SERVICE_URL: http://search-service:3000
     ports:
+      # Expone el API Gateway en http://localhost:3000
       - "${GATEWAY_PORT:-3000}:3000"
     volumes:
+      # Volumen persistente para que las fotos subidas NO se borren al reiniciar Docker
       - gateway-uploads:/app/uploads
     depends_on:
+      # Arranca después de los 3 microservicios que va a consumir
       - catalog-service
       - user-service
       - orders-service
@@ -32,6 +67,11 @@ services:
       - recommendation-service
       - search-service
 
+  # ----------------------------------------------------------------------------
+  # 3. MICROSERVICIO DE CATÁLOGO (NestJS)
+  # Gestiona productos, descripciones, categorías e inventario (stock).
+  # Nota: NO expone puerto al host; solo se accede por la red privada vía Gateway.
+  # ----------------------------------------------------------------------------
   catalog-service:
     build:
       context: ./services/catalog-service
@@ -39,33 +79,50 @@ services:
       NODE_ENV: production
       PORT: 3000
       JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en el archivo .env}
+      # Conexión exclusiva a su propia base de datos MongoDB (catalog-mongo)
       MONGODB_URI: ${CATALOG_MONGODB_URI:-mongodb://catalog-mongo:27017/univalle-catalog}
     depends_on:
       catalog-mongo:
+        # Solo arranca cuando catalog-mongo responde al chequeo de salud (ping)
         condition: service_healthy
 
+  # ----------------------------------------------------------------------------
+  # 4. BASE DE DATOS DE CATÁLOGO (MongoDB 8)
+  # Almacena únicamente colecciones de catálogo (products, categories).
+  # ----------------------------------------------------------------------------
   catalog-mongo:
     image: mongo:8
     volumes:
+      # Guarda los datos en disco para no perder productos al apagar contenedores
       - catalog-mongo-data:/data/db
     healthcheck:
+      # Verifica cada 5s si MongoDB ya está listo para recibir conexiones
       test: ["CMD", "mongosh", "--quiet", "localhost:27017/test", "--eval", "db.runCommand({ ping: 1 }).ok"]
       interval: 5s
       timeout: 5s
       retries: 10
 
+  # ----------------------------------------------------------------------------
+  # 5. MICROSERVICIO DE USUARIOS (NestJS)
+  # Gestiona activación institucional, login JWT, perfiles de tienda y direcciones.
+  # ----------------------------------------------------------------------------
   user-service:
     build:
       context: ./services/user-service
     environment:
       NODE_ENV: production
       PORT: 3000
+      # Conexión exclusiva a su propia base de datos MongoDB (user-mongo)
       MONGODB_URI: ${USER_MONGODB_URI:-mongodb://user-mongo:27017/univalle_users}
       JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en el archivo .env}
     depends_on:
       user-mongo:
         condition: service_healthy
 
+  # ----------------------------------------------------------------------------
+  # 6. BASE DE DATOS DE USUARIOS (MongoDB 8)
+  # Almacena usuarios, perfiles de tienda y correos institucionales autorizados.
+  # ----------------------------------------------------------------------------
   user-mongo:
     image: mongo:8
     volumes:
@@ -76,6 +133,10 @@ services:
       timeout: 5s
       retries: 10
 
+  # ----------------------------------------------------------------------------
+  # 7. MICROSERVICIO DE PEDIDOS (NestJS)
+  # Gestiona el carrito de compras, cupones, impuestos, checkout e historial.
+  # ----------------------------------------------------------------------------
   orders-service:
     build:
       context: ./services/orders-service
@@ -83,11 +144,16 @@ services:
       NODE_ENV: production
       PORT: 3000
       JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en el archivo .env}
+      # Conexión exclusiva a su propia base de datos MongoDB (orders-mongo)
       MONGODB_URI: ${ORDERS_MONGODB_URI:-mongodb://orders-mongo:27017/univalle_orders}
     depends_on:
       orders-mongo:
         condition: service_healthy
 
+  # ----------------------------------------------------------------------------
+  # 8. BASE DE DATOS DE PEDIDOS (MongoDB 8)
+  # Almacena carritos (carts) y órdenes confirmadas (orders).
+  # ----------------------------------------------------------------------------
   orders-mongo:
     image: mongo:8
     volumes:
@@ -98,6 +164,10 @@ services:
       timeout: 5s
       retries: 10
 
+  # ----------------------------------------------------------------------------
+  # 9. MICROSERVICIO DE PAGOS (NestJS) y SU BASE DE DATOS (MongoDB 8)
+  # Procesa transacciones de pago sandbox y notifica órdenes pagadas.
+  # ----------------------------------------------------------------------------
   payments-service:
     build:
       context: ./services/payments-service
@@ -123,6 +193,10 @@ services:
       timeout: 5s
       retries: 10
 
+  # ----------------------------------------------------------------------------
+  # 10. MICROSERVICIO DE RECOMENDACIONES (NestJS)
+  # Gestiona preferencias de categorías y recomendaciones personalizadas.
+  # ----------------------------------------------------------------------------
   recommendation-service:
     build:
       context: ./services/recommendation-service
@@ -138,6 +212,10 @@ services:
       catalog-service:
         condition: service_started
 
+  # ----------------------------------------------------------------------------
+  # 10. MICROSERVICIO DE BÚSQUEDA (NestJS)
+  # Motor de sugerencias y búsqueda rápida de productos.
+  # ----------------------------------------------------------------------------
   search-service:
     build:
       context: ./services/search-service
@@ -148,6 +226,9 @@ services:
     depends_on:
       - catalog-service
 
+  # ----------------------------------------------------------------------------
+  # 11. BASE DE DATOS DE RECOMENDACIONES (MongoDB 8)
+  # ----------------------------------------------------------------------------
   recommendations-mongo:
     image: mongo:8
     volumes:
@@ -158,6 +239,11 @@ services:
       timeout: 5s
       retries: 10
 
+# ==============================================================================
+# VOLÚMENES PERSISTENTES
+# Permiten que las bases de datos y las fotos subidas sobrevivan si se reinician
+# o reconstruyen los contenedores.
+# ==============================================================================
 volumes:
   gateway-uploads:
   catalog-mongo-data:

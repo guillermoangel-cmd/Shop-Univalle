@@ -23,6 +23,7 @@ describe('DeactivateCategoryUseCase', () => {
 		save: jest.fn<ProductRepository['save']>(async (value) => value),
 		update: jest.fn<ProductRepository['update']>(async () => null),
 		setActive: jest.fn<ProductRepository['setActive']>(async () => null),
+		adjustStock: jest.fn<ProductRepository['adjustStock']>(async () => null),
 	};
 	const useCase = new DeactivateCategoryUseCase(categories, products);
 
