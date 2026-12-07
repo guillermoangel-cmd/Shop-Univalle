@@ -16,6 +16,14 @@ import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
 import { firstValueFrom } from 'rxjs';
 
+/**
+ * CONTROLADOR ORQUESTADOR DE PEDIDOS Y CARRITO EN EL API GATEWAY (ruta base: /api)
+ * Este es el archivo más importante de la arquitectura porque UNE LOS 3 MICROSERVICIOS:
+ *   1. Consulta productos e inventario real en catalog-service.
+ *   2. Consulta tiendas y direcciones de entrega en user-service.
+ *   3. Guarda carrito y órdenes en orders-service.
+ *   4. Aplica el patrón Saga: reserva stock al comprar y lo devuelve si falla o se cancela.
+ */
 @Controller('api')
 export class OrdersController {
   private readonly ordersServiceUrl: string;
@@ -26,6 +34,7 @@ export class OrdersController {
     private readonly http: HttpService,
     private readonly config: ConfigService,
   ) {
+    // URLs internas de los 3 microservicios (vienen de .env / Docker Compose)
     this.ordersServiceUrl =
       this.config.get<string>('ORDERS_SERVICE_URL') ?? 'http://localhost:3004';
     this.userServiceUrl =
@@ -34,6 +43,7 @@ export class OrdersController {
       this.config.get<string>('CATALOG_SERVICE_URL') ?? 'http://localhost:3002';
   }
 
+  // Función para consultar el carrito actual del usuario (resuelve costo de envío y pide el carrito a orders-service)
   @Get('cart')
   async getCart(
     @Query('userId') userId = 'default-user',
@@ -64,6 +74,11 @@ export class OrdersController {
     }
   }
 
+  // Función para AGREGAR un producto al carrito coordinando los 3 microservicios:
+  // 1) Verifica tienda en user-service.
+  // 2) Consulta precio y stock real en catalog-service (para que nadie falsifique el precio).
+  // 3) Comprueba que (lo que ya tiene en el carrito + lo nuevo) no supere el stock disponible.
+  // 4) Envía el producto validado a orders-service.
   @Post('cart/items')
   async addCartItem(
     @Body() body: unknown,
@@ -79,7 +94,7 @@ export class OrdersController {
           ? Math.round(customShipping)
           : profile.shippingCost;
 
-      // Validate cumulative quantity in cart against live product stock
+      // Valida la cantidad acumulada en el carrito contra el stock real de catalog-service
       const userId =
         typeof input.userId === 'string' && input.userId.trim()
           ? input.userId.trim()
@@ -114,6 +129,8 @@ export class OrdersController {
     }
   }
 
+  // Función para EDITAR un producto dentro del carrito (cantidad, seleccionado o favorito).
+  // Si el usuario aumenta la cantidad (+), vuelve a consultar catalog-service para respetar el límite de stock.
   @Patch('cart/items/:productId')
   async updateCartItem(
     @Param('productId') productId: string,
@@ -130,7 +147,7 @@ export class OrdersController {
           ? Math.round(customShipping)
           : profile.shippingCost;
 
-      // Enforce live catalog stock limit when updating quantity in cart
+      // Control de stock en vivo: evita que en el carrito pongan más unidades de las que existen
       if (input.quantity !== undefined) {
         const requestedQty = Number(input.quantity);
         if (!Number.isSafeInteger(requestedQty) || requestedQty < 1) {
@@ -161,6 +178,7 @@ export class OrdersController {
     }
   }
 
+  // Función para eliminar un producto específico del carrito
   @Delete('cart/items/:productId')
   async removeCartItem(
     @Param('productId') productId: string,
@@ -185,6 +203,7 @@ export class OrdersController {
     }
   }
 
+  // Función para vaciar por completo el carrito del usuario
   @Delete('cart')
   async clearCart(
     @Query('userId') userId = 'default-user',
@@ -205,6 +224,7 @@ export class OrdersController {
     }
   }
 
+  // Función para aplicar un cupón de descuento (ej. UNIVALLE10 o UV2026) en orders-service
   @Post('cart/promo')
   async applyPromo(
     @Body() body: unknown,
@@ -235,6 +255,12 @@ export class OrdersController {
     }
   }
 
+  // Función estrella de ORQUESTACIÓN (Patrón SAGA) para confirmar un pedido (Checkout):
+  // Paso 1: Si no llegó dirección, la busca en user-service (dirección seleccionada del usuario).
+  // Paso 2: Lee qué productos del carrito están marcados para comprar en orders-service.
+  // Paso 3: Reserva/descuenta el stock en catalog-service producto por producto.
+  // Paso 4: Crea la orden en orders-service (estado PENDING_PAYMENT).
+  // Compensación (Plan B): Si falla el paso 3 o 4, devuelve automáticamente el stock apartado.
   @Post('orders/checkout')
   async checkout(
     @Body() body: unknown,
@@ -254,6 +280,7 @@ export class OrdersController {
         typeof input.deliveryAddress === 'string' && input.deliveryAddress.trim()
           ? input.deliveryAddress.trim()
           : '';
+      // Si el cliente no mandó la dirección escrita, la consultamos directo a user-service
       if (!deliveryAddress) {
         const authResponse = await firstValueFrom(
           this.http.get(`${this.userServiceUrl}/users/me`, {
@@ -279,7 +306,7 @@ export class OrdersController {
           ? input.userId.trim()
           : 'default-user';
 
-      // Saga Step 1: Leer ítems seleccionados del carrito y reservar inventario atómicamente en catalog-service
+      // Saga Paso 1: Obtener los ítems seleccionados del carrito antes de descontar inventario
       const selectedItems = await this.getSelectedCartItems(
         userId,
         profile.id,
@@ -292,8 +319,10 @@ export class OrdersController {
         );
       }
 
+      // Lista donde anotamos qué productos ya descontamos, por si toca revertir (rollback)
       const reservedItems: Array<{ productId: string; quantity: number }> = [];
       try {
+        // Descuenta el stock de cada producto de forma atómica en catalog-service
         for (const item of selectedItems) {
           await this.adjustCatalogStock(
             item.productId,
@@ -306,7 +335,7 @@ export class OrdersController {
           });
         }
 
-        // Saga Step 2: Crear la orden en orders-service (PENDING_PAYMENT)
+        // Saga Paso 2: Confirmar y guardar la orden en orders-service (PENDING_PAYMENT)
         const response = await firstValueFrom(
           this.http.post(
             `${this.ordersServiceUrl}/orders/checkout`,
@@ -323,7 +352,7 @@ export class OrdersController {
         );
         return response.data;
       } catch (sagaError) {
-        // Compensación Saga: si falla algún ítem o el checkout, devolver el stock reservado
+        // Compensación Saga: si algo salió mal a mitad de camino, devuelve las unidades a catalog-service
         if (reservedItems.length > 0) {
           await this.compensateCatalogStock(reservedItems, authorization);
         }
@@ -334,6 +363,7 @@ export class OrdersController {
     }
   }
 
+  // Función para listar el historial de pedidos del usuario
   @Get('orders')
   async listOrders(
     @Query('userId') userId = 'default-user',
@@ -352,6 +382,7 @@ export class OrdersController {
     }
   }
 
+  // Función para consultar el detalle de un pedido específico por su ID
   @Get('orders/:id')
   async getOrder(
     @Param('id') id: string,
@@ -369,6 +400,9 @@ export class OrdersController {
     }
   }
 
+  // Función para cambiar el estado de una orden (PAID cuando el servicio de pagos apruebe,
+  // o CANCELLED si el usuario cancela o el pago falla).
+  // Si pasa a CANCELLED, devuelve automáticamente el stock reservado a catalog-service.
   @Patch('orders/:id/status')
   async updateOrderStatus(
     @Param('id') id: string,
@@ -393,7 +427,7 @@ export class OrdersController {
           ? payload.previousStatus
           : undefined;
 
-      // Compensación Saga: si la orden pasó a CANCELLED (cancelación o fallo de pago), restaurar inventario
+      // Compensación Saga: solo restaura el stock si la orden acaba de pasar a CANCELLED (idempotente)
       if (order.status === 'CANCELLED' && previousStatus !== 'CANCELLED') {
         const rawItems = Array.isArray(order.items) ? order.items : [];
         const itemsToRestore = rawItems
@@ -419,6 +453,7 @@ export class OrdersController {
     }
   }
 
+  // Función auxiliar: traduce los errores que devuelven los microservicios sin ocultarlos
   private rethrowError(error: unknown): never {
     if (error instanceof HttpException) {
       throw error;
@@ -443,6 +478,7 @@ export class OrdersController {
     );
   }
 
+  // Función auxiliar: valida que el cuerpo recibido sea un objeto JSON válido
   private asRecord(value: unknown): Record<string, unknown> {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
       throw new BadRequestException('Los datos de la solicitud no son válidos');
@@ -450,6 +486,7 @@ export class OrdersController {
     return value as Record<string, unknown>;
   }
 
+  // Función auxiliar: valida que un campo de texto obligatorio no venga vacío
   private readString(value: unknown, field: string): string {
     if (typeof value !== 'string' || !value.trim()) {
       throw new BadRequestException(`El campo ${field} es obligatorio`);
@@ -457,6 +494,7 @@ export class OrdersController {
     return value.trim();
   }
 
+  // Función auxiliar: consulta en user-service el perfil de la tienda y su tarifa base de envío
   private async getStoreProfile(profileId: string): Promise<{
     id: string;
     shippingCost: number;
@@ -487,6 +525,7 @@ export class OrdersController {
     }
   }
 
+  // Función auxiliar: consulta el producto real en catalog-service para obtener su precio y stock oficial
   private async getProductForStore(itemValue: unknown, profileId: string) {
     const item = this.asRecord(itemValue);
     const productId = this.readString(item.productId, 'productId');
@@ -534,6 +573,7 @@ export class OrdersController {
     }
   }
 
+  // Función auxiliar: trae el nombre y stock actual de un producto desde catalog-service
   private async fetchCatalogProduct(
     productId: string,
   ): Promise<{ name: string; stock: number } | null> {
@@ -553,6 +593,7 @@ export class OrdersController {
     }
   }
 
+  // Función auxiliar: revisa cuántas unidades de un producto ya tiene el usuario en su carrito
   private async getExistingCartQuantity(
     userId: string,
     storeProfileId: string,
@@ -578,6 +619,7 @@ export class OrdersController {
     }
   }
 
+  // Función auxiliar: obtiene la lista de productos marcados con check (seleccionados) en el carrito
   private async getSelectedCartItems(
     userId: string,
     storeProfileId: string,
@@ -607,6 +649,7 @@ export class OrdersController {
       }));
   }
 
+  // Función auxiliar: llama a catalog-service para restar (-N) o sumar (+N) unidades al inventario
   private async adjustCatalogStock(
     productId: string,
     delta: number,
@@ -621,6 +664,7 @@ export class OrdersController {
     );
   }
 
+  // Función de compensación (rollback): devuelve a catalog-service las unidades reservadas si algo falla o se cancela
   private async compensateCatalogStock(
     items: Array<{ productId: string; quantity: number }>,
     authorization?: string,
