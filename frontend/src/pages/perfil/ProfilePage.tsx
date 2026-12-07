@@ -1,5 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { fetchCustomerOrders } from '../../api/ordersApi'
+import {
+  fetchCustomerOrders,
+  processOrderPayment,
+} from '../../api/ordersApi'
 import {
   addCustomerAddress,
   deleteCustomerAddress,
@@ -10,7 +13,7 @@ import {
   type CurrentUser,
   type StoreProfile,
 } from '../../api/usersApi'
-import type { OrderReceipt } from '../../types/cart'
+import type { OrderReceipt, PaymentMethod } from '../../types/cart'
 import {
   UNIVALLE_SHIPPING_ZONES,
   calculateShippingByDistance,
@@ -87,6 +90,7 @@ function ProfilePage({
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [payingOrderId, setPayingOrderId] = useState<string | null>(null)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
 
@@ -145,6 +149,47 @@ function ProfilePage({
       active = false
     }
   }, [accessToken, userId])
+
+  async function payPendingOrder(
+    order: OrderReceipt,
+    method: PaymentMethod,
+  ) {
+    if (!order.id) {
+      setError('No se pudo identificar el pedido para pagar.')
+      return
+    }
+
+    setPayingOrderId(order.id)
+    setError('')
+    setMessage('')
+    try {
+      const result = await processOrderPayment(
+        order.id,
+        method,
+        accessToken,
+      )
+      setOrders((currentOrders) =>
+        currentOrders.map((currentOrder) =>
+          currentOrder.id === order.id
+            ? { ...currentOrder, status: result.orderStatus }
+            : currentOrder,
+        ),
+      )
+      setMessage(
+        result.payment.status === 'APPROVED'
+          ? `Pago sandbox aprobado para el pedido ${order.orderNumber}.`
+          : `El pedido ${order.orderNumber} todavía está pendiente de pago.`,
+      )
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'No se pudo procesar el pago del pedido.',
+      )
+    } finally {
+      setPayingOrderId(null)
+    }
+  }
 
   async function saveStore(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -629,7 +674,9 @@ function ProfilePage({
                           <div className="uv-address-card-top">
                             <strong>{item.label}</strong>
                             {selected && (
-                              <span className="uv-status-badge active">
+                              <span
+                                className="uv-status-badge active"
+                              >
                                 Predeterminada
                               </span>
                             )}
@@ -739,13 +786,45 @@ function ProfilePage({
                           <span className="uv-status-badge active">
                             {order.status === 'PAID'
                               ? 'PAGADO'
-                              : 'CONFIRMADO · PENDIENTE PAGO'}
+                              : order.status === 'CANCELLED'
+                                ? 'CANCELADO'
+                                : 'CONFIRMADO · PENDIENTE PAGO'}
                           </span>
                           <strong className="uv-order-total-highlight">
                             {formatPrice(order.totalFinal)}
                           </strong>
                         </div>
                       </div>
+
+                      {order.status === 'PENDING_PAYMENT' && order.id && (
+                        <div className="uv-order-payment-actions">
+                          <button
+                            type="button"
+                            className="uv-crud-btn primary"
+                            disabled={payingOrderId !== null}
+                            onClick={() =>
+                              void payPendingOrder(order, 'PSE')
+                            }
+                          >
+                            {payingOrderId === order.id
+                              ? 'Procesando pago…'
+                              : 'Pagar ahora con PSE'}
+                          </button>
+                          <button
+                            type="button"
+                            className="uv-crud-btn secondary"
+                            disabled={payingOrderId !== null}
+                            onClick={() =>
+                              void payPendingOrder(order, 'CARD')
+                            }
+                          >
+                            Pagar con tarjeta
+                          </button>
+                          <span>
+                            Pago sandbox: no se realizan cobros reales.
+                          </span>
+                        </div>
+                      )}
 
                       <div className="uv-order-delivery-bar">
                         <span>

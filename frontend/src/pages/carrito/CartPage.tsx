@@ -4,7 +4,12 @@ import {
   selectCustomerAddress,
   type CustomerAddress,
 } from '../../api/usersApi'
-import type { CartState, OrderReceipt } from '../../types/cart'
+import type {
+  CartState,
+  OrderReceipt,
+  PaymentMethod,
+  PaymentResult,
+} from '../../types/cart'
 import {
   calculateShippingByDistance,
   calculateShippingForAddress,
@@ -44,11 +49,18 @@ interface CartPageProps {
   onCheckout: (
     mode: 'AUTHENTICATED' | 'GUEST',
     deliveryAddress: string,
+    paymentMethod: PaymentMethod,
     dynamicShipping?: number,
-  ) => Promise<OrderReceipt | null>
+  ) => Promise<{
+    order: OrderReceipt
+    payment?: PaymentResult
+    paymentError?: string
+  } | null>
+  onRetryPayment: (
+    orderId: string,
+    paymentMethod: PaymentMethod,
+  ) => Promise<PaymentResult>
 }
-
-type PaymentMethodOption = 'PSE' | 'CARD' | 'CAMPUS_CASH'
 
 function CartPage({
   cart,
@@ -67,6 +79,7 @@ function CartPage({
   onApplyPromo,
   onSyncShippingCost,
   onCheckout,
+  onRetryPayment,
 }: CartPageProps) {
   const [promoInput, setPromoInput] = useState(cart.summary.promoCode ?? '')
   const [promoMessage, setPromoMessage] = useState<{
@@ -75,6 +88,9 @@ function CartPage({
   } | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [lastOrder, setLastOrder] = useState<OrderReceipt | null>(null)
+  const [lastPayment, setLastPayment] = useState<PaymentResult | null>(null)
+  const [paymentError, setPaymentError] = useState('')
+  const [retryingPayment, setRetryingPayment] = useState(false)
   const [customerAddresses, setCustomerAddresses] = useState<CustomerAddress[]>(
     [],
   )
@@ -83,8 +99,7 @@ function CartPage({
   const [customDistanceOverrideKm, setCustomDistanceOverrideKm] = useState<
     number | null
   >(null)
-  const [paymentMethod, setPaymentMethod] =
-    useState<PaymentMethodOption>('PSE')
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('PSE')
 
   const selectedAddressObj =
     customerAddresses.find((item) => item.id === selectedAddressId) ?? null
@@ -188,27 +203,23 @@ function CartPage({
     setSubmitting(true)
     setPromoMessage(null)
     try {
-      const paymentLabel =
-        paymentMethod === 'PSE'
-          ? 'Pago PSE Institucional'
-          : paymentMethod === 'CARD'
-            ? 'Tarjeta Débito/Crédito'
-            : 'Contraentrega Campus'
       const deliveryAddress = [
         address.label,
         address.address,
         `${effectiveDistanceCalc.distanceKm} km desde Univalle`,
-        paymentLabel,
       ]
         .filter(Boolean)
         .join(' · ')
       const createdOrder = await onCheckout(
         mode,
         deliveryAddress,
+        paymentMethod,
         dynamicShippingCost,
       )
       if (createdOrder) {
-        setLastOrder(createdOrder)
+        setLastOrder(createdOrder.order)
+        setLastPayment(createdOrder.payment ?? null)
+        setPaymentError(createdOrder.paymentError ?? '')
       }
     } catch (error) {
       setPromoMessage({
@@ -220,6 +231,27 @@ function CartPage({
       })
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  const handleRetryPayment = async () => {
+    if (!lastOrder?.id) return
+    setRetryingPayment(true)
+    setPaymentError('')
+    try {
+      const result = await onRetryPayment(lastOrder.id, paymentMethod)
+      setLastOrder((order) =>
+        order ? { ...order, status: result.orderStatus } : order,
+      )
+      setLastPayment(result)
+    } catch (error) {
+      setPaymentError(
+        error instanceof Error
+          ? error.message
+          : 'No se pudo reintentar el pago.',
+      )
+    } finally {
+      setRetryingPayment(false)
     }
   }
 
@@ -372,10 +404,40 @@ function CartPage({
                 · {lastOrder.totalItems} artículos · Envío por distancia:{' '}
                 <strong>{formatPrice(lastOrder.estimatedShipping)}</strong> ·
                 Total: <strong>{formatPrice(lastOrder.totalFinal)}</strong> ·
-                Guardado en tu Historial de Pedidos
+                Estado:{' '}
+                <strong>
+                  {lastOrder.status === 'PAID'
+                    ? 'Pago aprobado'
+                    : 'Pago pendiente'}
+                </strong>
+                {lastPayment && (
+                  <>
+                    {' '}
+                    · Método: {lastPayment.payment.method}
+                    {lastPayment.payment.status === 'PENDING' &&
+                      ' (pago al recibir el pedido)'}
+                  </>
+                )}
+                {' '}· Guardado en tu Historial de Pedidos
               </p>
+              {paymentError && (
+                <p className="profile-feedback error" role="alert">
+                  {paymentError}
+                </p>
+              )}
             </div>
             <div className="uv-receipt-actions">
+              {lastOrder.status === 'PENDING_PAYMENT' &&
+                (!lastPayment || lastPayment.payment.status === 'DECLINED') && (
+                  <button
+                    type="button"
+                    className="uv-btn-outline"
+                    onClick={() => void handleRetryPayment()}
+                    disabled={retryingPayment}
+                  >
+                    {retryingPayment ? 'Reintentando…' : 'Reintentar pago'}
+                  </button>
+                )}
               <button
                 type="button"
                 className="uv-btn-outline"
@@ -724,10 +786,10 @@ function CartPage({
               </p>
             )}
 
-            {/* Payment Method Selector (Ready for Payments Microservice) */}
+            {/* Payment method selector for sandbox payment processing */}
             <div className="uv-payment-methods-box">
               <span className="uv-payment-methods-label">
-                MÉTODO DE PAGO (MÓDULO DE TRANSACCIONES)
+                MÉTODO DE PAGO (SANDBOX)
               </span>
               <div className="uv-payment-options">
                 <button
@@ -752,6 +814,10 @@ function CartPage({
                   Contraentrega UV
                 </button>
               </div>
+              <p>
+                Pago de demostración: no se realizan cobros reales ni se
+                solicitan datos de tarjeta.
+              </p>
             </div>
 
             <button

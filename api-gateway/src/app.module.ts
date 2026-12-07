@@ -9,6 +9,7 @@ import { CategoriesModule } from './gateway/categories/categories.module';
 import { UploadsController } from './gateway/uploads/uploads.controller';
 import { RecommendationsModule } from './gateway/recommendations/recommendations.module';
 import { SearchModule } from './gateway/search/search.module';
+import { PaymentsModule } from './gateway/payments/payments.module';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { SearchModule } from './gateway/search/search.module';
     CategoriesModule,
     RecommendationsModule,
     SearchModule,
+    PaymentsModule,
   ],
   controllers: [UploadsController],
 })

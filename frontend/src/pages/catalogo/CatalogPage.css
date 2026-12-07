@@ -1395,6 +1395,18 @@
   gap: 16px;
 }
 
+.uv-order-payment-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.uv-order-payment-actions span {
+  color: var(--uv-text-muted);
+  font-size: 12px;
+}
+
 .uv-order-history-header {
   display: flex;
   justify-content: space-between;

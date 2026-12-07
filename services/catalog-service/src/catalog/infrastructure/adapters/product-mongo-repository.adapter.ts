@@ -225,7 +225,7 @@ export class ProductMongoRepositoryAdapter implements ProductRepository {
           stock: product.stock,
         },
       },
-      { new: true, runValidators: true },
+      { returnDocument: 'after', runValidators: true },
     ).exec();
     return record ? this.toEntity(record) : null;
   }
@@ -258,7 +258,7 @@ export class ProductMongoRepositoryAdapter implements ProductRepository {
       .findOneAndUpdate(
         { _id: id, ...(profileId ? { profileId } : {}) },
         { $set: { active } },
-        { new: true, runValidators: true },
+        { returnDocument: 'after', runValidators: true },
       )
       .exec();
     return record ? this.toEntity(record) : null;
