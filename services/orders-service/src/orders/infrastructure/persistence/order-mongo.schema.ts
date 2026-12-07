@@ -52,6 +52,9 @@ export class OrderMongoDocument {
   })
   status!: 'PENDING_PAYMENT' | 'PAID' | 'CANCELLED';
 
+  @Prop({ type: String, default: null })
+  paymentId!: string | null;
+
   createdAt?: Date;
 }
 

@@ -51,6 +51,7 @@ describe('UpdateOrderStatusUseCase', () => {
         stored = stored.withStatus(status);
         return stored;
       },
+      markPaidById: async () => null,
     };
 
     const useCase = new UpdateOrderStatusUseCase(repo);
@@ -67,6 +68,7 @@ describe('UpdateOrderStatusUseCase', () => {
       findByUserId: async () => [stored],
       findById: async () => stored,
       updateStatus: async () => stored,
+      markPaidById: async () => null,
     };
 
     const useCase = new UpdateOrderStatusUseCase(repo);
@@ -82,6 +84,7 @@ describe('UpdateOrderStatusUseCase', () => {
       findByUserId: async () => [stored],
       findById: async () => stored,
       updateStatus: async () => stored,
+      markPaidById: async () => null,
     };
 
     const useCase = new UpdateOrderStatusUseCase(repo);

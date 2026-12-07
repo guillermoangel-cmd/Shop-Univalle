@@ -3,13 +3,14 @@
 # ------------------------------------------------------------------------------
 # Este archivo es el "botón de encendido" de toda la infraestructura del proyecto.
 # Con un solo comando (docker compose up --build) levanta todos los contenedores:
-#   1. frontend                -> Página web en React servida por Nginx (puerto 8080)
-#   2. api-gateway             -> Puerta única de entrada para todas las peticiones (puerto 3000)
-#   3. catalog-service / mongo -> Microservicio de Catálogo y su BD MongoDB
-#   4. user-service / mongo    -> Microservicio de Usuarios y su BD MongoDB
-#   5. orders-service / mongo  -> Microservicio de Pedidos y su BD MongoDB
-#   6. recommendation-service / mongo -> Microservicio de Recomendaciones y su BD MongoDB
-#   7. search-service          -> Microservicio Motor de Búsqueda
+#   1. frontend                      -> Página web en React servida por Nginx (puerto 8080)
+#   2. api-gateway                   -> Puerta única de entrada para todas las peticiones (puerto 3000)
+#   3. catalog-service / mongo       -> Microservicio de Catálogo y su BD MongoDB
+#   4. user-service / mongo          -> Microservicio de Usuarios y su BD MongoDB
+#   5. orders-service / mongo        -> Microservicio de Pedidos y su BD MongoDB
+#   6. payments-service / mongo      -> Microservicio de Pagos y su BD MongoDB
+#   7. recommendation-service / mongo -> Microservicio de Recomendaciones y su BD MongoDB
+#   8. search-service                -> Microservicio Motor de Búsqueda
 #
 # Patrón aplicado: "Database-per-Service" (cada microservicio tiene su propia BD).
 # Ningún microservicio puede conectarse directamente a la base de datos de otro.
@@ -48,6 +49,7 @@ services:
       CATALOG_SERVICE_URL: ${CATALOG_SERVICE_URL:-http://catalog-service:3000}
       USER_SERVICE_URL: ${USER_SERVICE_URL:-http://user-service:3000}
       ORDERS_SERVICE_URL: ${ORDERS_SERVICE_URL:-http://orders-service:3000}
+      PAYMENTS_SERVICE_URL: http://payments-service:3000
       RECOMMENDATIONS_SERVICE_URL: ${RECOMMENDATIONS_SERVICE_URL:-http://recommendation-service:3000}
       SEARCH_SERVICE_URL: http://search-service:3000
     ports:
@@ -61,6 +63,7 @@ services:
       - catalog-service
       - user-service
       - orders-service
+      - payments-service
       - recommendation-service
       - search-service
 
@@ -162,7 +165,36 @@ services:
       retries: 10
 
   # ----------------------------------------------------------------------------
-  # 9. MICROSERVICIO DE RECOMENDACIONES (NestJS)
+  # 9. MICROSERVICIO DE PAGOS (NestJS) y SU BASE DE DATOS (MongoDB 8)
+  # Procesa transacciones de pago sandbox y notifica órdenes pagadas.
+  # ----------------------------------------------------------------------------
+  payments-service:
+    build:
+      context: ./services/payments-service
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en el archivo .env}
+      ORDERS_SERVICE_URL: http://orders-service:3000
+      MONGODB_URI: ${PAYMENTS_MONGODB_URI:-mongodb://payments-mongo:27017/univalle_payments}
+    depends_on:
+      payments-mongo:
+        condition: service_healthy
+      orders-service:
+        condition: service_started
+
+  payments-mongo:
+    image: mongo:8
+    volumes:
+      - payments-mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "localhost:27017/test", "--eval", "db.runCommand({ ping: 1 }).ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ----------------------------------------------------------------------------
+  # 10. MICROSERVICIO DE RECOMENDACIONES (NestJS)
   # Gestiona preferencias de categorías y recomendaciones personalizadas.
   # ----------------------------------------------------------------------------
   recommendation-service:
@@ -217,4 +249,5 @@ volumes:
   catalog-mongo-data:
   user-mongo-data:
   orders-mongo-data:
+  payments-mongo-data:
   recommendations-mongo-data:

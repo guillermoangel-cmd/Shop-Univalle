@@ -49,3 +49,30 @@ export interface OrderReceipt {
   status: 'PENDING_PAYMENT' | 'PAID' | 'CANCELLED'
   createdAt: string
 }
+
+export type PaymentMethod = 'PSE' | 'CARD' | 'CAMPUS_CASH'
+export type PaymentStatus =
+  | 'PROCESSING'
+  | 'APPROVED'
+  | 'PENDING'
+  | 'DECLINED'
+  | 'SUPERSEDED'
+
+export interface PaymentReceipt {
+  id: string | null
+  idempotencyKey: string
+  orderId: string
+  orderNumber: string
+  userId: string
+  amount: number
+  currency: 'COP'
+  method: PaymentMethod
+  status: PaymentStatus
+  providerReference: string
+  createdAt: string
+}
+
+export interface PaymentResult {
+  payment: PaymentReceipt
+  orderStatus: 'PENDING_PAYMENT' | 'PAID'
+}

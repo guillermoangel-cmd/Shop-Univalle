@@ -13,6 +13,7 @@ const composeMongoHosts = new Set([
   'catalog-mongo',
   'user-mongo',
   'orders-mongo',
+  'payments-mongo',
   'recommendations-mongo',
 ]);
 
@@ -127,6 +128,22 @@ const services = [
     },
   },
   {
+    name: 'PAYMENTS',
+    color: '\x1b[94m',
+    cwd: resolve(rootDir, 'services/payments-service'),
+    command: 'npm',
+    args: ['run', 'start:dev'],
+    env: {
+      ...baseEnv,
+      PORT: '3007',
+      MONGODB_URI: getLocalMongoUri(
+        baseEnv.PAYMENTS_MONGODB_URI,
+        'mongodb://127.0.0.1:27017/univalle_payments',
+      ),
+      ORDERS_SERVICE_URL: 'http://localhost:3004',
+    },
+  },
+  {
     name: 'RECOMMEND',
     color: '\x1b[96m',
     cwd: resolve(rootDir, 'services/recommendation-service'),
@@ -196,6 +213,7 @@ console.log(' • API Gateway           : http://localhost:3000');
 console.log(' • Catalog Service       : http://localhost:3002');
 console.log(' • User Service          : http://localhost:3003');
 console.log(' • Orders Service        : http://localhost:3004');
+console.log(' • Payments Service     : http://localhost:3007');
 console.log(' • Recommendation Service: http://localhost:3005');
 console.log(' • Search Service        : http://localhost:3006');
 console.log('========================================================\n');

@@ -12,6 +12,7 @@ import {
   checkoutCartOrder,
   clearAllCart,
   fetchCart,
+  processOrderPayment,
   removeCartItem,
   updateCartItemState,
 } from './api/ordersApi'
@@ -371,7 +372,7 @@ function App() {
             ),
           )
         }}
-        onCheckout={async (mode, address, dynamicShipping) => {
+        onCheckout={async (mode, address, method, dynamicShipping) => {
           if (!session) return null
           const result = await checkoutCartOrder(
             userId,
@@ -382,7 +383,35 @@ function App() {
             session.accessToken,
           )
           setCart(result.cart)
-          return result.order
+          if (!result.order.id) {
+            return {
+              order: result.order,
+              paymentError: 'El pedido no devolvió un identificador válido para pagar.',
+            }
+          }
+          try {
+            const payment = await processOrderPayment(
+              result.order.id,
+              method,
+              session.accessToken,
+            )
+            return {
+              order: { ...result.order, status: payment.orderStatus },
+              payment,
+            }
+          } catch (cause) {
+            return {
+              order: result.order,
+              paymentError:
+                cause instanceof Error
+                  ? cause.message
+                  : 'El pedido se creó, pero no se pudo confirmar el pago.',
+            }
+          }
+        }}
+        onRetryPayment={async (orderId, method) => {
+          if (!session) throw new Error('Inicia sesión para pagar este pedido.')
+          return processOrderPayment(orderId, method, session.accessToken)
         }}
       />
     )

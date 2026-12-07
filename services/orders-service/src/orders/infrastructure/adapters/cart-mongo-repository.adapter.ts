@@ -102,7 +102,11 @@ export class CartMongoRepositoryAdapter implements CartRepository {
             promoCode: cart.promoCode,
             discountRate: cart.discountRate,
           },
-          { upsert: true, new: true, setDefaultsOnInsert: true },
+          {
+            upsert: true,
+            returnDocument: 'after',
+            setDefaultsOnInsert: true,
+          },
         )
         .exec();
 

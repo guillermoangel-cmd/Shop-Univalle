@@ -21,6 +21,8 @@ import {
 import { CartMongoRepositoryAdapter } from './infrastructure/adapters/cart-mongo-repository.adapter.js';
 import { OrderMongoRepositoryAdapter } from './infrastructure/adapters/order-mongo-repository.adapter.js';
 import { OrdersController } from './infrastructure/http/orders.controller.js';
+import { InternalOrdersController } from './infrastructure/http/internal-orders.controller.js';
+import { InternalServiceGuard } from './infrastructure/http/internal-service.guard.js';
 import {
   CartMongoDocument,
   CartMongoSchema,
@@ -38,9 +40,10 @@ import { OrdersAuthGuard } from './infrastructure/http/orders-auth.guard.js';
       { name: OrderMongoDocument.name, schema: OrderMongoSchema },
     ]),
   ],
-  controllers: [OrdersController],
+  controllers: [OrdersController, InternalOrdersController],
   providers: [
     OrdersAuthGuard,
+    InternalServiceGuard,
     CartMongoRepositoryAdapter,
     OrderMongoRepositoryAdapter,
     { provide: CART_REPOSITORY, useExisting: CartMongoRepositoryAdapter },

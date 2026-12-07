@@ -165,7 +165,7 @@ export class CategoryMongoRepositoryAdapter implements CategoryRepository {
 				active: category.active,
 				profileId: category.profileId,
 			},
-			{ new: true, runValidators: true },
+			{ returnDocument: 'after', runValidators: true },
 		).exec();
 		if (!record) {
 			return null;

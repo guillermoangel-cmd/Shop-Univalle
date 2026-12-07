@@ -52,7 +52,7 @@ export class ProfileMongoRepositoryAdapter implements ProfileRepository {
 						active: true,
 					},
 				},
-				{ new: true, upsert: true },
+				{ returnDocument: 'after', upsert: true },
 			)
 			.lean()
 			.exec();
@@ -67,7 +67,7 @@ export class ProfileMongoRepositoryAdapter implements ProfileRepository {
 			.findOneAndUpdate(
 				{ userId },
 				{ $set: patch },
-				{ new: true, runValidators: true },
+				{ returnDocument: 'after', runValidators: true },
 			)
 			.lean()
 			.exec();
@@ -82,7 +82,7 @@ export class ProfileMongoRepositoryAdapter implements ProfileRepository {
 			.findOneAndUpdate(
 				{ userId },
 				{ $set: { active } },
-				{ new: true },
+				{ returnDocument: 'after' },
 			)
 			.lean()
 			.exec();

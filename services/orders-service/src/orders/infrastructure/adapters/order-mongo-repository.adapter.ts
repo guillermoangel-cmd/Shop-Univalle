@@ -38,6 +38,7 @@ export class OrderMongoRepositoryAdapter implements OrderRepository {
         order.createdAt,
         order.storeProfileId,
         order.deliveryAddress,
+        order.paymentId,
       );
       this.memoryOrders.unshift(saved);
       return saved;
@@ -69,6 +70,7 @@ export class OrderMongoRepositoryAdapter implements OrderRepository {
         totalFinal: order.totalFinal,
         promoCode: order.promoCode,
         status: order.status,
+        paymentId: order.paymentId,
       });
 
       return this.toEntity(record);
@@ -90,6 +92,7 @@ export class OrderMongoRepositoryAdapter implements OrderRepository {
         order.createdAt,
         order.storeProfileId,
         order.deliveryAddress,
+        order.paymentId,
       );
       this.memoryOrders.unshift(saved);
       return saved;
@@ -145,7 +148,7 @@ export class OrderMongoRepositoryAdapter implements OrderRepository {
         .findByIdAndUpdate(
           id,
           { $set: { status } },
-          { new: true, runValidators: true },
+          { returnDocument: 'after', runValidators: true },
         )
         .exec();
       return record ? this.toEntity(record) : null;
@@ -156,6 +159,40 @@ export class OrderMongoRepositoryAdapter implements OrderRepository {
       this.memoryOrders[index] = updated;
       return updated;
     }
+  }
+
+  async markPaidById(
+    id: string,
+    paymentId: string,
+  ): Promise<OrderEntity | null> {
+    if (!this.isMongoConnected()) {
+      const index = this.memoryOrders.findIndex((order) => order.id === id);
+      if (index < 0) return null;
+      const existing = this.memoryOrders[index];
+      if (existing.status === 'PAID') {
+        return existing.paymentId === paymentId ? existing : null;
+      }
+      if (existing.status !== 'PENDING_PAYMENT') return null;
+      const updated = existing.markPaid(paymentId);
+      this.memoryOrders[index] = updated;
+      return updated;
+    }
+
+    if (!Types.ObjectId.isValid(id)) return null;
+    const updated = await this.orderModel
+      .findOneAndUpdate(
+        { _id: id, status: 'PENDING_PAYMENT' },
+        { $set: { status: 'PAID', paymentId } },
+        { returnDocument: 'after' },
+      )
+      .exec();
+    if (updated) return this.toEntity(updated);
+
+    const existing = await this.orderModel.findById(id).exec();
+    if (existing?.status === 'PAID' && existing.paymentId === paymentId) {
+      return this.toEntity(existing);
+    }
+    return null;
   }
 
   private toEntity(record: HydratedDocument<OrderMongoDocument>): OrderEntity {
@@ -191,6 +228,7 @@ export class OrderMongoRepositoryAdapter implements OrderRepository {
       record.createdAt ?? new Date(),
       record.storeProfileId ?? 'default-store',
       record.deliveryAddress ?? '',
+      record.paymentId ?? null,
     );
   }
 }

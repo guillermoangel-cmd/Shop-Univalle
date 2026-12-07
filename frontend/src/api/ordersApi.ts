@@ -1,4 +1,9 @@
-import type { CartState, OrderReceipt } from '../types/cart'
+import type {
+  CartState,
+  OrderReceipt,
+  PaymentMethod,
+  PaymentResult,
+} from '../types/cart'
 import type { Product } from '../types/product'
 
 const DEFAULT_SHIPPING_COST = 8000
@@ -173,6 +178,25 @@ export async function checkoutCartOrder(
       shippingCost,
       deliveryAddress,
     }),
+  )
+}
+
+export function processOrderPayment(
+  orderId: string,
+  method: PaymentMethod,
+  accessToken: string,
+): Promise<PaymentResult> {
+  return requestJson(
+    '/api/payments',
+    accessToken,
+    'No se pudo procesar el pago.',
+    {
+      ...jsonBody({ orderId, method }),
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': crypto.randomUUID(),
+      },
+    },
   )
 }
 
