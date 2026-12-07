@@ -159,6 +159,16 @@ El script comprueba la conexión a MongoDB y luego inicia frontend, gateway, cat
 
 El script adapta los hostnames internos de Docker Compose a `localhost` para el modo local. Las bases utilizadas por los servicios incluyen `univalle-catalog`, `univalle_users`, `univalle_orders`, `univalle_payments` y `univalle_recommendations`, según las URI de `.env.example`.
 
+### Probar y detener servicios individualmente
+
+Sin Docker, puedes iniciar el frontend, el API Gateway y todos los microservicios con control individual desde la raíz del proyecto. MongoDB local debe estar activo:
+
+```bash
+npm run services
+```
+
+En la terminal donde corre el comando, escribe `stop catalog-service` para detener el catálogo y `start catalog-service` para iniciarlo otra vez. También puedes usar `status` para ver el estado y `help` para listar los comandos y nombres disponibles. Escribe `exit` o pulsa `Ctrl+C` para detener todos los procesos administrados por este comando. Abre `http://localhost:5173` para probar la interfaz; puedes detener, por ejemplo, `user-service` y observar cómo responde.
+
 Payments Service funciona únicamente en modo sandbox: PSE y tarjeta se simulan como aprobados, y contraentrega queda pendiente hasta que un usuario administrativo confirme el recaudo. Los pedidos pendientes del historial pueden pagarse con PSE o tarjeta desde la interfaz. No cobra dinero ni recibe números de tarjeta, CVV o credenciales bancarias. El total se toma del pedido guardado y las transacciones usan una clave de idempotencia. Consulta [services/payments-service/README.md](services/payments-service/README.md) para el contrato.
 
 El Search Service arranca en el puerto local `3006`, no mantiene una base propia y obtiene productos activos del Catalog Service para construir sugerencias parciales. El API Gateway publica `GET /api/search/suggestions?q=<texto>&profileId=<id>` y lo enruta a `GET /search/suggestions` del servicio; `profileId` es opcional. Para detalles de contrato y capas, consulta [services/search-service/README.md](services/search-service/README.md).

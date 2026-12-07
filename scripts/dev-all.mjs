@@ -1,12 +1,8 @@
-// ==============================================================================
-// SCRIPT DE ARRANQUE LOCAL EN 1 TERMINAL (npm run dev)
-// Levanta en paralelo los 3 microservicios + el API Gateway + el Frontend React
-// con etiquetas de colores para desarrollo rápido en el computador del estudiante.
-// ==============================================================================
-import { execSync, spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 
 const rootDir = process.cwd();
 const composeMongoHosts = new Set([
@@ -83,6 +79,7 @@ const baseEnv = {
 
 const services = [
   {
+    id: 'catalog-service',
     name: 'CATALOG',
     color: '\x1b[36m', // Cyan
     cwd: resolve(rootDir, 'services/catalog-service'),
@@ -98,6 +95,7 @@ const services = [
     },
   },
   {
+    id: 'user-service',
     name: 'USERS  ',
     color: '\x1b[32m', // Green
     cwd: resolve(rootDir, 'services/user-service'),
@@ -113,6 +111,7 @@ const services = [
     },
   },
   {
+    id: 'orders-service',
     name: 'ORDERS ',
     color: '\x1b[35m', // Magenta
     cwd: resolve(rootDir, 'services/orders-service'),
@@ -128,6 +127,7 @@ const services = [
     },
   },
   {
+    id: 'payments-service',
     name: 'PAYMENTS',
     color: '\x1b[94m',
     cwd: resolve(rootDir, 'services/payments-service'),
@@ -144,6 +144,7 @@ const services = [
     },
   },
   {
+    id: 'recommendation-service',
     name: 'RECOMMEND',
     color: '\x1b[96m',
     cwd: resolve(rootDir, 'services/recommendation-service'),
@@ -160,6 +161,7 @@ const services = [
     },
   },
   {
+    id: 'search-service',
     name: 'SEARCH  ',
     color: '\x1b[95m',
     cwd: resolve(rootDir, 'services/search-service'),
@@ -172,6 +174,7 @@ const services = [
     },
   },
   {
+    id: 'api-gateway',
     name: 'GATEWAY',
     color: '\x1b[33m', // Yellow
     cwd: resolve(rootDir, 'api-gateway'),
@@ -188,6 +191,7 @@ const services = [
     },
   },
   {
+    id: 'frontend',
     name: 'FRONT  ',
     color: '\x1b[34m', // Blue
     cwd: resolve(rootDir, 'frontend'),
@@ -200,8 +204,15 @@ const services = [
   },
 ];
 
+const activeServices = services;
+const serviceById = new Map(activeServices.map((service) => [service.id, service]));
 const resetColor = '\x1b[0m';
-const children = [];
+const serviceStates = new Map(
+  activeServices.map((service) => [
+    service.id,
+    { enabled: true, child: null, restartTimer: null, stopping: false },
+  ]),
+);
 let isShuttingDown = false;
 
 console.log('\n========================================================');
@@ -213,12 +224,13 @@ console.log(' • API Gateway           : http://localhost:3000');
 console.log(' • Catalog Service       : http://localhost:3002');
 console.log(' • User Service          : http://localhost:3003');
 console.log(' • Orders Service        : http://localhost:3004');
-console.log(' • Payments Service     : http://localhost:3007');
+console.log(' • Payments Service      : http://localhost:3007');
 console.log(' • Recommendation Service: http://localhost:3005');
 console.log(' • Search Service        : http://localhost:3006');
+console.log('\nComandos: stop <servicio> | start <servicio> | status | help | exit');
 console.log('========================================================\n');
 
-const mongoServices = services.filter((service) => service.env.MONGODB_URI);
+const mongoServices = activeServices.filter((service) => service.env.MONGODB_URI);
 const unavailableMongoServices = (
   await Promise.all(
     mongoServices.map(async (service) => ({
@@ -238,7 +250,6 @@ if (unavailableMongoServices.length > 0) {
   console.error(
     `MongoDB no responde para: ${unavailableEndpoints.join(', ')}. Inícialo o revisa la configuración antes de ejecutar este comando.`,
   );
-  console.error('  docker run --rm --name univalle-users-mongo -p 27017:27017 mongo:8');
   process.exit(1);
 }
 
@@ -258,54 +269,178 @@ function prefixLines(tag, color, stream, target) {
 
 // Función para arrancar cada servicio y reiniciarlo automáticamente si se llega a caer
 function launchService(svc) {
+  const state = serviceStates.get(svc.id);
+  if (!state.enabled || isShuttingDown || state.child) return;
+
   const child = spawn(svc.command, svc.args, {
     cwd: svc.cwd,
     env: svc.env,
     shell: true,
+    detached: process.platform !== 'win32',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
+  state.child = child;
   prefixLines(svc.name, svc.color, child.stdout, process.stdout);
   prefixLines(svc.name, svc.color, child.stderr, process.stderr);
 
+  child.on('error', (error) => {
+    console.error(`${svc.color}[${svc.name}]${resetColor} no pudo iniciar: ${error.message}`);
+  });
+
   child.on('exit', (code) => {
-    if (!isShuttingDown && code !== null && code !== 0) {
+    if (state.child === child) state.child = null;
+    if (state.enabled && !isShuttingDown && code !== null && code !== 0) {
       console.error(
         `${svc.color}[${svc.name}]${resetColor} finalizó con código ${code}. Reiniciando automáticamente en 1.5s...`,
       );
-      setTimeout(() => {
-        if (!isShuttingDown) {
+      state.restartTimer = setTimeout(() => {
+        state.restartTimer = null;
+        if (state.enabled && !isShuttingDown) {
           launchService(svc);
         }
       }, 1500);
     }
   });
-
-  children.push(child);
 }
 
-for (const svc of services) {
+function terminateProcessTree(child) {
+  if (!child.pid) return;
+  if (process.platform === 'win32') {
+    execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+      stdio: 'ignore',
+    });
+  } else {
+    process.kill(-child.pid, 'SIGTERM');
+  }
+}
+
+async function stopService(serviceId) {
+  const service = serviceById.get(serviceId);
+  if (!service) {
+    console.error(`Servicio desconocido: ${serviceId}. Usa "help" para ver los nombres disponibles.`);
+    return;
+  }
+
+  const state = serviceStates.get(serviceId);
+  if (state.stopping) {
+    console.log(`${serviceId} ya se está deteniendo.`);
+    return;
+  }
+
+  state.enabled = false;
+  state.stopping = true;
+  if (state.restartTimer) {
+    clearTimeout(state.restartTimer);
+    state.restartTimer = null;
+  }
+
+  const child = state.child;
+  if (!child) {
+    state.stopping = false;
+    console.log(`${serviceId} ya está detenido.`);
+    return;
+  }
+
+  try {
+    const exited = new Promise((resolveExit) => child.once('exit', resolveExit));
+    terminateProcessTree(child);
+    await exited;
+    state.stopping = false;
+    console.log(`${serviceId} detenido.`);
+  } catch (error) {
+    state.stopping = false;
+    state.enabled = true;
+    console.error(`No se pudo detener ${serviceId}: ${error.message}`);
+  }
+}
+
+function startService(serviceId) {
+  const service = serviceById.get(serviceId);
+  if (!service) {
+    console.error(`Servicio desconocido: ${serviceId}. Usa "help" para ver los nombres disponibles.`);
+    return;
+  }
+
+  const state = serviceStates.get(serviceId);
+  if (state.stopping) {
+    console.log(`Espera a que ${serviceId} termine de detenerse antes de iniciarlo.`);
+    return;
+  }
+
+  if (state.enabled && state.child) {
+    console.log(`${serviceId} ya está ejecutándose.`);
+    return;
+  }
+
+  if (state.restartTimer) {
+    clearTimeout(state.restartTimer);
+    state.restartTimer = null;
+  }
+  state.enabled = true;
+  launchService(service);
+  console.log(`${serviceId} iniciado.`);
+}
+
+function showStatus() {
+  for (const service of activeServices) {
+    const state = serviceStates.get(service.id);
+    const status = state.stopping
+      ? 'deteniéndose'
+      : state.child
+        ? 'ejecutándose'
+        : state.enabled
+          ? 'iniciando'
+          : 'detenido';
+    console.log(`${service.id}: ${status}`);
+  }
+}
+
+for (const svc of activeServices) {
   launchService(svc);
 }
 
-// Función de apagado limpio: al presionar Ctrl+C cierra todos los procesos hijos a la vez
+const terminal = createInterface({ input: process.stdin });
+terminal.on('line', (input) => {
+  const [command, serviceId] = input.trim().toLowerCase().split(/\s+/, 2);
+  if (!command) return;
+
+  if (command === 'stop' && serviceId) {
+    void stopService(serviceId);
+  } else if (command === 'start' && serviceId) {
+    startService(serviceId);
+  } else if (command === 'status') {
+    showStatus();
+  } else if (command === 'help') {
+    console.log(
+      `Comandos: stop <${[...serviceById.keys()].join('|')}>, start <servicio>, status, exit`,
+    );
+  } else if (command === 'exit' || command === 'quit') {
+    shutdown();
+  } else {
+    console.log('Comando no reconocido. Escribe "help" para ver las opciones.');
+  }
+});
+
 function shutdown() {
+  if (isShuttingDown) return;
   isShuttingDown = true;
   console.log('\n🛑 Deteniendo todos los servicios de Univalle Shop...');
-  for (const child of children) {
-    if (!child.pid) continue;
+  terminal.close();
+  for (const [serviceId, state] of serviceStates) {
+    state.enabled = false;
+    if (state.restartTimer) clearTimeout(state.restartTimer);
+    const child = state.child;
+    if (!child?.pid) continue;
     try {
-      if (process.platform === 'win32') {
-        execSync(`taskkill /PID ${child.pid} /T /F`, { stdio: 'ignore' });
-      } else {
-        child.kill('SIGTERM');
-      }
+      terminateProcessTree(child);
     } catch {
-      // ignore
+      console.error(`No se pudo detener ${serviceId} durante el cierre.`);
     }
   }
   process.exit(0);
 }
 
+terminal.on('SIGINT', shutdown);
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
