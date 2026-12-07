@@ -25,7 +25,30 @@ export class OrderEntity {
     public readonly createdAt: Date,
     public readonly storeProfileId: string = 'default-store',
     public readonly deliveryAddress: string = '',
+    public readonly paymentId: string | null = null,
   ) {}
+
+  markPaid(paymentId: string): OrderEntity {
+    return new OrderEntity(
+      this.id,
+      this.orderNumber,
+      this.userId,
+      this.checkoutMode,
+      this.items,
+      this.totalItems,
+      this.subtotal,
+      this.discountAmount,
+      this.estimatedShipping,
+      this.taxes,
+      this.totalFinal,
+      this.promoCode,
+      'PAID',
+      this.createdAt,
+      this.storeProfileId,
+      this.deliveryAddress,
+      paymentId,
+    );
+  }
 
   static createFromCart(
     cart: CartEntity,

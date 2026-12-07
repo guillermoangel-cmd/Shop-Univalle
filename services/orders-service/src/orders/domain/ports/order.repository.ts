@@ -6,5 +6,6 @@ export interface OrderRepository {
   save(order: OrderEntity): Promise<OrderEntity>;
   findByUserId(userId: string): Promise<OrderEntity[]>;
   findById(id: string): Promise<OrderEntity | null>;
+  markPaidById(id: string, paymentId: string): Promise<OrderEntity | null>;
 }
 

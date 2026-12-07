@@ -28,7 +28,7 @@ Shop-Univalle/
 │   ├── catalog-service/     # Productos, API REST y MongoDB
 │   ├── user-service/        # Registro y persistencia de usuarios
 │   ├── orders-service/      # Carritos y pedidos
-│   ├── payments-service/    # Pendiente
+│   ├── payments-service/    # Transacciones de pago sandbox
 │   ├── search-service/      # Sugerencias de búsqueda del catálogo
 │   └── recommendation-service/ # Preferencias y recomendaciones
 │
@@ -48,9 +48,9 @@ Shop-Univalle/
 | Catalog Service | Tiendas, productos y categorías aislados por perfil; moderación por administrativos. | NestJS, MongoDB |
 | User Service | Autenticación, perfiles de tienda y direcciones de entrega. | NestJS, MongoDB |
 | Orders Service | Carritos y pedidos independientes por comprador y tienda. | NestJS, MongoDB |
+| Payments Service | Transacciones sandbox idempotentes; valida pedidos y actualiza su estado. | NestJS, MongoDB |
 | Recommendation Service | Recomendaciones por categorías elegidas con consentimiento. | NestJS, MongoDB |
 | Search Service | Sugerencias parciales de productos; consulta el catálogo mediante HTTP. | NestJS |
-| Payments | Componente planificado, todavía sin implementación. | Pendiente |
 | Compose | Frontend, gateway, microservicios y bases de datos de cada servicio con persistencia. | Docker Compose |
 
 ## 🛠️ Tecnologías utilizadas
@@ -99,19 +99,13 @@ cd Shop-Univalle
 
 ### 2. Instalar dependencias
 
-Desde la raíz del repositorio, instala las dependencias de cada componente activo:
+Desde la raíz del repositorio, instala las dependencias de todos los componentes activos:
 
 ```bash
-npm ci --prefix frontend
-npm ci --prefix api-gateway
-npm ci --prefix services/catalog-service
-npm ci --prefix services/user-service
-npm ci --prefix services/orders-service
-npm ci --prefix services/recommendation-service
-npm install --prefix services/search-service
+npm run install:all
 ```
 
-Si `npm ci` informa que el `package.json` y `package-lock.json` no coinciden, no borres el lockfile ni uses `npm audit fix` como solución automática. Comparte el error para actualizar y verificar el lockfile del componente afectado.
+El script instala en secuencia las dependencias del frontend, API Gateway y los seis servicios usando `npm install` y sus `package-lock.json`. Este comando conserva las dependencias ya instaladas y agrega o actualiza las que hagan falta. Si modifica un `package-lock.json`, revisa el cambio antes de compartirlo o confirmarlo; no uses `npm audit fix` como solución automática.
 
 ### 3. Configurar el entorno local
 
@@ -127,7 +121,7 @@ En macOS o Linux:
 cp .env.example .env
 ```
 
-Reemplaza `JWT_SECRET` en `.env` por una clave aleatoria de desarrollo y no compartas ni subas ese archivo. Los servicios locales usan por defecto los puertos 27017 (MongoDB), 3000 (gateway), 3002–3006 (servicios) y 5173 (frontend). Si alguno está ocupado, libéralo o ajusta la configuración correspondiente.
+Reemplaza `JWT_SECRET` en `.env` por una clave aleatoria de desarrollo y no compartas ni subas ese archivo. Los servicios locales usan por defecto los puertos 27017 (MongoDB), 3000 (gateway), 3002–3007 (servicios) y 5173 (frontend). Si alguno está ocupado, libéralo o ajusta la configuración correspondiente.
 
 ### 4. Iniciar MongoDB para desarrollo local
 
@@ -161,9 +155,11 @@ Con MongoDB encendido, desde la raíz del repositorio:
 npm run dev
 ```
 
-El script comprueba la conexión a MongoDB y luego inicia frontend, gateway, catálogo, usuarios, pedidos y recomendaciones en una terminal. Abre `http://localhost:5173`. Detén los procesos con `Ctrl+C`.
+El script comprueba la conexión a MongoDB y luego inicia frontend, gateway, catálogo, usuarios, pedidos, pagos, búsqueda y recomendaciones en una terminal. Abre `http://localhost:5173`. Detén los procesos con `Ctrl+C`.
 
-El script adapta los hostnames internos de Docker Compose a `localhost` para el modo local. Las bases utilizadas por los servicios son `univalle-catalog`, `univalle_users`, `univalle_orders` y `univalle_recommendations`, según las URI de `.env.example`.
+El script adapta los hostnames internos de Docker Compose a `localhost` para el modo local. Las bases utilizadas por los servicios incluyen `univalle-catalog`, `univalle_users`, `univalle_orders`, `univalle_payments` y `univalle_recommendations`, según las URI de `.env.example`.
+
+Payments Service funciona únicamente en modo sandbox: PSE y tarjeta se simulan como aprobados, y contraentrega queda pendiente hasta que un usuario administrativo confirme el recaudo. Los pedidos pendientes del historial pueden pagarse con PSE o tarjeta desde la interfaz. No cobra dinero ni recibe números de tarjeta, CVV o credenciales bancarias. El total se toma del pedido guardado y las transacciones usan una clave de idempotencia. Consulta [services/payments-service/README.md](services/payments-service/README.md) para el contrato.
 
 El Search Service arranca en el puerto local `3006`, no mantiene una base propia y obtiene productos activos del Catalog Service para construir sugerencias parciales. El API Gateway publica `GET /api/search/suggestions?q=<texto>&profileId=<id>` y lo enruta a `GET /search/suggestions` del servicio; `profileId` es opcional. Para detalles de contrato y capas, consulta [services/search-service/README.md](services/search-service/README.md).
 
@@ -205,7 +201,7 @@ npm run start:dev --prefix services/user-service
 npm run start:dev --prefix services/catalog-service
 ```
 
-Pedidos y recomendaciones también pueden iniciarse con `npm run start:dev --prefix services/orders-service` y `npm run start:dev --prefix services/recommendation-service`.
+Pedidos, pagos y recomendaciones también pueden iniciarse con `npm run start:dev --prefix services/orders-service`, `npm run start:dev --prefix services/payments-service` y `npm run start:dev --prefix services/recommendation-service`.
 
 El Search Service puede iniciarse con `npm run start:dev --prefix services/search-service`.
 
@@ -223,7 +219,7 @@ Las recomendaciones requieren consentimiento explícito y pueden desactivarse y 
 
 El proyecto dispone de un archivo `compose.yaml` para organizar la ejecución de los componentes mediante Docker Compose.
 
-La ejecución con Compose usa contenedores MongoDB separados para catálogo, usuarios, pedidos y recomendaciones; no requiere iniciar el contenedor local de `localhost:27017`. Antes de ejecutarla, crea `.env` como se indica arriba y reemplaza el `JWT_SECRET` de ejemplo.
+La ejecución con Compose usa contenedores MongoDB separados para catálogo, usuarios, pedidos, pagos y recomendaciones; no requiere iniciar el contenedor local de `localhost:27017`. Antes de ejecutarla, crea `.env` como se indica arriba y reemplaza el `JWT_SECRET` de ejemplo.
 
 Desde la raíz del proyecto:
 
@@ -304,6 +300,7 @@ Cada componente puede contar con su propia documentación técnica:
 - [Catalog Service](./services/catalog-service/README.md)
 - [User Service](./services/user-service/README.md)
 - [Orders Service](./services/orders-service/README.md)
+- [Payments Service](./services/payments-service/README.md)
 - [Recommendation Service](./services/recommendation-service/README.md)
 - [Search Service](./services/search-service/README.md)
 

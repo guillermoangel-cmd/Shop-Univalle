@@ -67,7 +67,7 @@ export class ProfilesController {
 						active: true,
 					},
 				},
-				{ new: true, upsert: true },
+				{ returnDocument: 'after', upsert: true },
 			)
 			.lean()
 			.exec();
@@ -124,7 +124,7 @@ export class ProfilesController {
 			.findOneAndUpdate(
 				{ userId: request.user.sub },
 				{ $set: update },
-				{ new: true, runValidators: true },
+				{ returnDocument: 'after', runValidators: true },
 			)
 			.lean()
 			.exec();
@@ -191,7 +191,11 @@ export class ProfilesController {
 			throw new BadRequestException('El estado activo debe ser verdadero o falso');
 		}
 		const profile = await this.profileModel
-			.findOneAndUpdate({ userId }, { $set: { active: input.active } }, { new: true })
+			.findOneAndUpdate(
+				{ userId },
+				{ $set: { active: input.active } },
+				{ returnDocument: 'after' },
+			)
 			.lean()
 			.exec();
 		if (!profile) {
