@@ -400,9 +400,53 @@ export class OrdersController {
     }
   }
 
-  // Función para cambiar el estado de una orden (PAID cuando el servicio de pagos apruebe,
-  // o CANCELLED si el usuario cancela o el pago falla).
-  // Si pasa a CANCELLED, devuelve automáticamente el stock reservado a catalog-service.
+  // Función para editar un pedido antes de que salga a envío (cambiar dirección o quitar productos).
+  // Si se quitan productos del pedido, devuelve automáticamente esas unidades al inventario de catalog-service.
+  @Patch('orders/:id')
+  async updateOrder(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Headers('authorization') authorization?: string,
+  ) {
+    try {
+      const response = await firstValueFrom(
+        this.http.patch(
+          `${this.ordersServiceUrl}/orders/${encodeURIComponent(id)}`,
+          body,
+          { headers: authorization ? { authorization } : undefined },
+        ),
+      );
+      const payload = this.asRecord(response.data);
+      const order =
+        payload.order && typeof payload.order === 'object'
+          ? this.asRecord(payload.order)
+          : payload;
+      const rawRemoved = Array.isArray(payload.removedItems)
+        ? payload.removedItems
+        : [];
+      const itemsToRestore = rawRemoved
+        .map((entry) => this.asRecord(entry))
+        .filter(
+          (entry) =>
+            typeof entry.productId === 'string' &&
+            typeof entry.quantity === 'number' &&
+            entry.quantity > 0,
+        )
+        .map((entry) => ({
+          productId: entry.productId as string,
+          quantity: entry.quantity as number,
+        }));
+      if (itemsToRestore.length > 0) {
+        await this.compensateCatalogStock(itemsToRestore, authorization);
+      }
+      return order;
+    } catch (error) {
+      this.rethrowError(error);
+    }
+  }
+
+  // Función para cambiar el estado de una orden (PAID, PREPARING, SHIPPING, OUT_FOR_DELIVERY, DELIVERED o CANCELLED).
+  // Si pasa a CANCELLED antes del envío, devuelve automáticamente el stock reservado a catalog-service.
   @Patch('orders/:id/status')
   async updateOrderStatus(
     @Param('id') id: string,

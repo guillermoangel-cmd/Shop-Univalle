@@ -31,6 +31,15 @@ export interface CartState {
   summary: CartSummary
 }
 
+export type OrderStatus =
+  | 'PENDING_PAYMENT'
+  | 'PAID'
+  | 'PREPARING'
+  | 'SHIPPING'
+  | 'OUT_FOR_DELIVERY'
+  | 'DELIVERED'
+  | 'CANCELLED'
+
 export interface OrderReceipt {
   id: string | null
   orderNumber: string
@@ -46,7 +55,7 @@ export interface OrderReceipt {
   taxes: number
   totalFinal: number
   promoCode: string | null
-  status: 'PENDING_PAYMENT' | 'PAID' | 'CANCELLED'
+  status: OrderStatus
   createdAt: string
 }
 

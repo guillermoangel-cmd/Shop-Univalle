@@ -10,6 +10,7 @@ import { ListOrdersUseCase } from './application/use-cases/list-orders.use-case.
 import { RemoveCartItemUseCase } from './application/use-cases/remove-cart-item.use-case.js';
 import { UpdateCartItemUseCase } from './application/use-cases/update-cart-item.use-case.js';
 import { UpdateOrderStatusUseCase } from './application/use-cases/update-order-status.use-case.js';
+import { UpdateOrderUseCase } from './application/use-cases/update-order.use-case.js';
 import {
   CART_REPOSITORY,
   type CartRepository,
@@ -108,6 +109,12 @@ import { OrdersAuthGuard } from './infrastructure/http/orders-auth.guard.js';
       provide: UpdateOrderStatusUseCase,
       useFactory: (orderRepository: OrderRepository) =>
         new UpdateOrderStatusUseCase(orderRepository),
+      inject: [ORDER_REPOSITORY],
+    },
+    {
+      provide: UpdateOrderUseCase,
+      useFactory: (orderRepository: OrderRepository) =>
+        new UpdateOrderUseCase(orderRepository),
       inject: [ORDER_REPOSITORY],
     },
   ],

@@ -9,6 +9,12 @@ import {
 } from '../../utils/productAttributes'
 import './CatalogPage.css'
 
+const copFormatter = new Intl.NumberFormat('es-CO', {
+  style: 'currency',
+  currency: 'COP',
+  maximumFractionDigits: 0,
+})
+
 interface MyProductsPageProps {
   accessToken: string
   userName?: string
@@ -94,6 +100,20 @@ function ProductManagementCard({
   const [price, setPrice] = useState(String(product.price))
   const [stock, setStock] = useState(String(product.stock))
   const [saving, setSaving] = useState(false)
+  const [isEditing, setIsEditing] = useState(false)
+  const [filePreviewUrl, setFilePreviewUrl] = useState('')
+
+  useEffect(() => {
+    if (!imageFile) {
+      setFilePreviewUrl('')
+      return
+    }
+    const objectUrl = URL.createObjectURL(imageFile)
+    setFilePreviewUrl(objectUrl)
+    return () => {
+      URL.revokeObjectURL(objectUrl)
+    }
+  }, [imageFile])
 
   useEffect(() => {
     const cfg = getCategoryConfig(product.category)
@@ -110,7 +130,26 @@ function ProductManagementCard({
     setStock(String(product.stock))
   }, [product])
 
+  const resetFormFromProduct = () => {
+    const cfg = getCategoryConfig(product.category)
+    const parsed = parseProductMetadata(product.description, product.category)
+    setName(product.name)
+    setDescription(parsed.cleanDescription)
+    setSelectedOptions(parsed.sizes)
+    setAttrPrimary(parsed.specs[0]?.value ?? '')
+    setAttrSecondary(parsed.specs[1]?.value ?? '')
+    setImageUrl(product.imageUrl || DEFAULT_PRODUCT_IMAGE)
+    setImageFile(null)
+    setCategoryId(cfg.id)
+    setPrice(String(product.price))
+    setStock(String(product.stock))
+  }
+
   const currentConfig = getCategoryConfig(categoryId)
+  const activePreviewUrl = filePreviewUrl || imageUrl || DEFAULT_PRODUCT_IMAGE
+  const isProductActive = product.active !== false
+  const stockLevelClass =
+    product.stock <= 0 ? 'out' : product.stock <= 3 ? 'low' : ''
 
   const toggleOption = (opt: string) => {
     setSelectedOptions((prev) =>
@@ -159,6 +198,7 @@ function ProductManagementCard({
         },
       )
       onChanged()
+      setIsEditing(false)
       onFeedback(`Cambios guardados en "${name.trim()}".`)
       if (
         product.imageUrl &&
@@ -249,15 +289,15 @@ function ProductManagementCard({
   }
 
   return (
-    <form
-      className="uv-crud-product-card"
-      onSubmit={(event) => void save(event)}
+    <article
+      className={`uv-mp-card ${isEditing ? 'editing' : ''} ${!isProductActive ? 'inactive-card' : ''}`}
     >
-      <div className="uv-crud-product-top">
+      {/* Compact Overview Row */}
+      <div className="uv-mp-row">
         <img
-          src={imageUrl}
+          src={product.imageUrl || DEFAULT_PRODUCT_IMAGE}
           alt={product.name}
-          className="uv-crud-product-thumb"
+          className="uv-mp-thumb"
           onError={(event) => {
             if (
               event.currentTarget.src !==
@@ -267,169 +307,67 @@ function ProductManagementCard({
             }
           }}
         />
-        <div className="uv-crud-product-main-fields">
-          <div className="uv-crud-grid-2">
-            <label className="uv-crud-field">
-              <span>Nombre del producto</span>
-              <input
-                required
-                maxLength={120}
-                disabled={!product.active || saving}
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-              />
-            </label>
-            <label className="uv-crud-field">
-              <span>Categoría</span>
-              <select
-                required
-                disabled={!product.active || saving}
-                value={categoryId}
-                onChange={(event) => {
-                  setCategoryId(event.target.value)
-                  setSelectedOptions([])
-                }}
-              >
-                {FIXED_CATEGORIES.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+
+        <div className="uv-mp-info">
+          <div className="uv-mp-title-row">
+            <h3 className="uv-mp-title">{product.name}</h3>
+            <span className="uv-mp-cat-pill">{initialConfig.name}</span>
+            <span
+              className={`uv-status-badge ${isProductActive ? 'active' : 'inactive'}`}
+            >
+              {isProductActive ? 'Publicado' : 'Eliminado'}
+            </span>
           </div>
 
-          <label className="uv-crud-field">
-            <span>Descripción principal</span>
-            <input
-              maxLength={800}
-              disabled={!product.active || saving}
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
-            />
-          </label>
+          {initialParsed.cleanDescription ? (
+            <p className="uv-mp-desc-snippet">
+              {initialParsed.cleanDescription}
+            </p>
+          ) : null}
 
-          {/* Dynamic Category Characteristics Chips */}
-          <div className="uv-crud-field">
-            <span>{currentConfig.optionLabel}</span>
-            <div className="uv-size-chips-row">
-              {currentConfig.options.map((opt) => {
-                const active = selectedOptions.includes(opt)
-                return (
-                  <button
-                    key={opt}
-                    type="button"
-                    disabled={!product.active || saving}
-                    className={`uv-size-chip ${active ? 'active' : ''}`}
-                    onClick={() => toggleOption(opt)}
-                  >
-                    {opt}
-                  </button>
-                )
-              })}
+          {(initialParsed.sizes.length > 0 ||
+            initialParsed.specs.length > 0) && (
+            <div className="uv-mp-tags-inline">
+              {initialParsed.sizes.length > 0 && (
+                <span>
+                  {initialConfig.optionLabel}: {initialParsed.sizes.join(', ')}
+                </span>
+              )}
+              {initialParsed.specs.map((spec) => (
+                <span key={spec.label}>
+                  · {spec.label}: {spec.value}
+                </span>
+              ))}
             </div>
-          </div>
-
-          <div className="uv-crud-grid-2">
-            <label className="uv-crud-field">
-              <span>{currentConfig.primaryField.label}</span>
-              <input
-                maxLength={120}
-                disabled={!product.active || saving}
-                value={attrPrimary}
-                placeholder={currentConfig.primaryField.placeholder}
-                onChange={(e) => setAttrPrimary(e.target.value)}
-              />
-            </label>
-            <label className="uv-crud-field">
-              <span>{currentConfig.secondaryField.label}</span>
-              <input
-                maxLength={120}
-                disabled={!product.active || saving}
-                value={attrSecondary}
-                placeholder={currentConfig.secondaryField.placeholder}
-                onChange={(e) => setAttrSecondary(e.target.value)}
-              />
-            </label>
-          </div>
-
-          <div className="uv-crud-grid-4">
-            <label className="uv-crud-field">
-              <span>Precio (COP)</span>
-              <input
-                required
-                type="number"
-                min="1"
-                step="1"
-                disabled={!product.active || saving}
-                value={price}
-                onChange={(event) => setPrice(event.target.value)}
-              />
-            </label>
-            <label className="uv-crud-field">
-              <span>Existencias</span>
-              <input
-                required
-                type="number"
-                min="0"
-                step="1"
-                disabled={!product.active || saving}
-                value={stock}
-                onChange={(event) => setStock(event.target.value)}
-              />
-            </label>
-            <label className="uv-crud-field">
-              <span>URL de imagen</span>
-              <input
-                disabled={!product.active || saving || Boolean(imageFile)}
-                value={imageUrl}
-                onChange={(event) => setImageUrl(event.target.value)}
-              />
-            </label>
-            <label className="uv-crud-field">
-              <span>Reemplazar archivo</span>
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                disabled={!product.active || saving}
-                onChange={(event) =>
-                  setImageFile(event.target.files?.[0] ?? null)
-                }
-              />
-            </label>
-          </div>
+          )}
         </div>
-      </div>
 
-      <div className="uv-crud-product-footer">
-        <span
-          className={`uv-status-badge ${product.active ? 'active' : 'inactive'}`}
-        >
-          {product.active ? 'Publicado' : 'Eliminado'}
-        </span>
+        <div className="uv-mp-metrics">
+          <span className="uv-mp-price">
+            {copFormatter.format(product.price)}
+          </span>
+          <span className={`uv-mp-stock-pill ${stockLevelClass}`}>
+            {product.stock <= 0 ? 'Sin stock' : `${product.stock} uds.`}
+          </span>
+        </div>
 
-        <div className="uv-crud-row-actions">
-          {product.active ? (
+        <div className="uv-mp-actions">
+          {isProductActive ? (
             <>
               <button
                 className="uv-crud-btn secondary"
                 type="button"
-                disabled={
-                  saving || (imageUrl === DEFAULT_PRODUCT_IMAGE && !imageFile)
-                }
+                disabled={saving}
                 onClick={() => {
-                  setImageUrl(DEFAULT_PRODUCT_IMAGE)
-                  setImageFile(null)
+                  if (isEditing) {
+                    resetFormFromProduct()
+                    setIsEditing(false)
+                  } else {
+                    setIsEditing(true)
+                  }
                 }}
               >
-                Imagen por defecto
-              </button>
-              <button
-                className="uv-crud-btn primary"
-                type="submit"
-                disabled={saving}
-              >
-                {saving ? 'Guardando…' : 'Guardar cambios'}
+                {isEditing ? 'Cerrar' : 'Editar'}
               </button>
               <button
                 className="uv-crud-btn danger"
@@ -447,12 +385,223 @@ function ProductManagementCard({
               disabled={saving}
               onClick={() => void restore()}
             >
-              Reactivar producto
+              Reactivar
             </button>
           )}
         </div>
       </div>
-    </form>
+
+      {/* Expandable Inline Editor */}
+      {isEditing && isProductActive && (
+        <form
+          className="uv-mp-editor"
+          onSubmit={(event) => void save(event)}
+        >
+          <div className="uv-crud-grid-2">
+            <label className="uv-crud-field">
+              <span>Nombre del producto</span>
+              <input
+                required
+                maxLength={120}
+                disabled={saving}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </label>
+            <label className="uv-crud-field">
+              <span>Categoría oficial</span>
+              <select
+                required
+                disabled={saving}
+                value={categoryId}
+                onChange={(event) => {
+                  setCategoryId(event.target.value)
+                  setSelectedOptions([])
+                }}
+              >
+                {FIXED_CATEGORIES.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <label className="uv-crud-field">
+            <span>Descripción principal</span>
+            <textarea
+              maxLength={800}
+              rows={2}
+              disabled={saving}
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+            />
+          </label>
+
+          {/* Dynamic Category Characteristics Chips */}
+          <div className="uv-crud-field">
+            <span>{currentConfig.optionLabel}</span>
+            <div className="uv-size-chips-row">
+              {currentConfig.options.map((opt) => {
+                const active = selectedOptions.includes(opt)
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    disabled={saving}
+                    className={`uv-size-chip ${active ? 'active' : ''}`}
+                    onClick={() => toggleOption(opt)}
+                  >
+                    {opt}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="uv-crud-grid-2">
+            <label className="uv-crud-field">
+              <span>{currentConfig.primaryField.label}</span>
+              <input
+                maxLength={120}
+                disabled={saving}
+                value={attrPrimary}
+                placeholder={currentConfig.primaryField.placeholder}
+                onChange={(e) => setAttrPrimary(e.target.value)}
+              />
+            </label>
+            <label className="uv-crud-field">
+              <span>{currentConfig.secondaryField.label}</span>
+              <input
+                maxLength={120}
+                disabled={saving}
+                value={attrSecondary}
+                placeholder={currentConfig.secondaryField.placeholder}
+                onChange={(e) => setAttrSecondary(e.target.value)}
+              />
+            </label>
+          </div>
+
+          <div className="uv-crud-grid-2">
+            <label className="uv-crud-field">
+              <span>Precio (COP)</span>
+              <input
+                required
+                type="number"
+                min="1"
+                step="1"
+                disabled={saving}
+                value={price}
+                onChange={(event) => setPrice(event.target.value)}
+              />
+            </label>
+            <label className="uv-crud-field">
+              <span>Existencias disponibles</span>
+              <input
+                required
+                type="number"
+                min="0"
+                step="1"
+                disabled={saving}
+                value={stock}
+                onChange={(event) => setStock(event.target.value)}
+              />
+            </label>
+          </div>
+
+          {/* Image Preview & Upload Row */}
+          <div className="uv-mp-editor-image-row">
+            <img
+              src={activePreviewUrl}
+              alt={name || product.name}
+              className="uv-mp-editor-preview"
+              onError={(event) => {
+                if (
+                  event.currentTarget.src !==
+                  new URL(DEFAULT_PRODUCT_IMAGE, window.location.href).href
+                ) {
+                  event.currentTarget.src = DEFAULT_PRODUCT_IMAGE
+                }
+              }}
+            />
+            <div className="uv-mp-editor-image-controls">
+              <label className="uv-crud-field">
+                <span>URL de imagen</span>
+                <input
+                  disabled={saving || Boolean(imageFile)}
+                  value={imageUrl}
+                  onChange={(event) => setImageUrl(event.target.value)}
+                />
+              </label>
+              <div className="uv-mp-editor-upload-actions">
+                <label className="uv-crud-btn secondary">
+                  <span>
+                    {imageFile
+                      ? `Archivo: ${imageFile.name}`
+                      : 'Reemplazar imagen'}
+                  </span>
+                  <input
+                    className="uv-file-upload-input"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    disabled={saving}
+                    onChange={(event) =>
+                      setImageFile(event.target.files?.[0] ?? null)
+                    }
+                  />
+                </label>
+                {imageFile && (
+                  <button
+                    className="uv-crud-btn ghost"
+                    type="button"
+                    disabled={saving}
+                    onClick={() => setImageFile(null)}
+                  >
+                    Quitar archivo
+                  </button>
+                )}
+                <button
+                  className="uv-crud-btn ghost"
+                  type="button"
+                  disabled={
+                    saving ||
+                    (imageUrl === DEFAULT_PRODUCT_IMAGE && !imageFile)
+                  }
+                  onClick={() => {
+                    setImageUrl(DEFAULT_PRODUCT_IMAGE)
+                    setImageFile(null)
+                  }}
+                >
+                  Usar imagen por defecto
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="uv-mp-editor-footer">
+            <button
+              className="uv-crud-btn ghost"
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                resetFormFromProduct()
+                setIsEditing(false)
+              }}
+            >
+              Cancelar
+            </button>
+            <button
+              className="uv-crud-btn primary"
+              type="submit"
+              disabled={saving}
+            >
+              {saving ? 'Guardando…' : 'Guardar cambios'}
+            </button>
+          </div>
+        </form>
+      )}
+    </article>
   )
 }
 
@@ -480,6 +629,7 @@ function MyProductsPage({
     isError: boolean
   } | null>(null)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [searchQuery, setSearchQuery] = useState('')
 
   const isAdmin = role === 'ADMINISTRATIVO' || role === 'ADMINISTRADOR'
   const roleLabel = isAdmin
@@ -552,9 +702,17 @@ function MyProductsPage({
     .filter((p) => p.active !== false)
     .reduce((sum, p) => sum + (p.stock || 0), 0)
 
+  const normalizedQuery = searchQuery.trim().toLowerCase()
   const filteredProducts = managedProducts.filter((product) => {
-    if (statusFilter === 'active') return product.active !== false
-    if (statusFilter === 'inactive') return product.active === false
+    if (statusFilter === 'active' && product.active === false) return false
+    if (statusFilter === 'inactive' && product.active !== false) return false
+    if (normalizedQuery) {
+      const catName = getCategoryConfig(product.category).name.toLowerCase()
+      return (
+        product.name.toLowerCase().includes(normalizedQuery) ||
+        catName.includes(normalizedQuery)
+      )
+    }
     return true
   })
 
@@ -688,72 +846,112 @@ function MyProductsPage({
         <div className="uv-subpage-hero">
           <div>
             <p className="uv-subpage-eyebrow">
-              INVENTARIO DE MI TIENDA · {roleLabel.toUpperCase()}
+              Inventario de mi tienda · {roleLabel}
             </p>
-            <h1 className="uv-subpage-title">Mis Productos</h1>
+            <h1 className="uv-subpage-title">Mis productos</h1>
             <p className="uv-subpage-desc">
-              Administra tus publicaciones activas, actualiza precios,
-              características por categoría, imágenes y existencias disponibles.
+              Administra tus publicaciones, revisa existencias y edita precios,
+              imágenes o características cuando lo necesites.
             </p>
           </div>
           {onOpenCreateProduct && (
             <button
               type="button"
-              className="uv-admin-btn"
+              className="uv-crud-btn primary"
               onClick={onOpenCreateProduct}
             >
-              + Crear Nuevo Producto
+              + Nuevo producto
             </button>
           )}
         </div>
 
-        {/* Summary KPI Strip */}
-        <div className="uv-mod-stats-grid">
-          <div className="uv-mod-stat-card">
-            <span className="uv-mod-stat-label">TOTAL PRODUCTOS</span>
-            <strong className="uv-mod-stat-value">
-              {managedProducts.length}
-            </strong>
-            <span className="uv-mod-stat-sub">Registrados en tu tienda</span>
+        {/* Calm Neutral KPI Strip */}
+        <div className="uv-kpi-strip">
+          <div className="uv-kpi-card">
+            <div className="uv-kpi-card-top">
+              <span className="uv-kpi-label">Total productos</span>
+              <span className="uv-kpi-dot slate" />
+            </div>
+            <strong className="uv-kpi-value">{managedProducts.length}</strong>
+            <span className="uv-kpi-sub">Registrados en tu tienda</span>
           </div>
-          <div className="uv-mod-stat-card">
-            <span className="uv-mod-stat-label">PUBLICADOS ACTIVOS</span>
-            <strong className="uv-mod-stat-value">{activeCount}</strong>
-            <span className="uv-mod-stat-sub">
-              {inactiveCount} eliminados / inactivos
+
+          <div className="uv-kpi-card">
+            <div className="uv-kpi-card-top">
+              <span className="uv-kpi-label">Publicados activos</span>
+              <span className="uv-kpi-dot emerald" />
+            </div>
+            <strong className="uv-kpi-value">{activeCount}</strong>
+            <span className="uv-kpi-sub">
+              {inactiveCount}{' '}
+              {inactiveCount === 1 ? 'eliminado o inactivo' : 'eliminados o inactivos'}
             </span>
           </div>
-          <div className="uv-mod-stat-card">
-            <span className="uv-mod-stat-label">UNIDADES EN INVENTARIO</span>
-            <strong className="uv-mod-stat-value">{totalUnitsInStock}</strong>
-            <span className="uv-mod-stat-sub">Disponibles para venta</span>
+
+          <div className="uv-kpi-card">
+            <div className="uv-kpi-card-top">
+              <span className="uv-kpi-label">Unidades en inventario</span>
+              <span className="uv-kpi-dot" />
+            </div>
+            <strong className="uv-kpi-value">{totalUnitsInStock}</strong>
+            <span className="uv-kpi-sub">Disponibles para venta</span>
           </div>
         </div>
 
-        {/* Filter Tabs */}
-        <div className="uv-mod-controls-bar">
-          <div className="uv-mod-tabs">
+        {/* Filter & Search Toolbar (Harmonized with CatalogPage segmented bar) */}
+        <div className="uv-mp-toolbar">
+          <div className="uv-segmented-control" role="tablist">
             <button
               type="button"
-              className={`uv-mod-tab ${statusFilter === 'all' ? 'active' : ''}`}
+              role="tab"
+              aria-selected={statusFilter === 'all'}
+              className={`uv-segment-btn ${statusFilter === 'all' ? 'active' : ''}`}
               onClick={() => setStatusFilter('all')}
             >
               Todos ({managedProducts.length})
             </button>
             <button
               type="button"
-              className={`uv-mod-tab ${statusFilter === 'active' ? 'active' : ''}`}
+              role="tab"
+              aria-selected={statusFilter === 'active'}
+              className={`uv-segment-btn ${statusFilter === 'active' ? 'active' : ''}`}
               onClick={() => setStatusFilter('active')}
             >
               Publicados ({activeCount})
             </button>
             <button
               type="button"
-              className={`uv-mod-tab ${statusFilter === 'inactive' ? 'active' : ''}`}
+              role="tab"
+              aria-selected={statusFilter === 'inactive'}
+              className={`uv-segment-btn ${statusFilter === 'inactive' ? 'active' : ''}`}
               onClick={() => setStatusFilter('inactive')}
             >
               Eliminados ({inactiveCount})
             </button>
+          </div>
+
+          <div className="uv-mp-search-wrap">
+            <svg
+              className="uv-mp-search-icon"
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input
+              type="search"
+              className="uv-mp-search-input"
+              placeholder="Buscar por nombre o categoría..."
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+            />
           </div>
         </div>
 
@@ -787,16 +985,16 @@ function MyProductsPage({
               <strong>
                 {managedProducts.length === 0
                   ? 'Aún no has publicado productos en tu tienda'
-                  : 'No hay productos en este estado'}
+                  : 'No se encontraron productos con este filtro'}
               </strong>
               <p>
                 {managedProducts.length === 0
-                  ? 'Dirígete a "Crear Producto" para publicar tu primer artículo en el catálogo.'
-                  : 'Prueba cambiando el filtro superior para ver tus demás productos.'}
+                  ? 'Usa el botón "+ Nuevo producto" para publicar tu primer artículo en el catálogo.'
+                  : 'Prueba cambiando el estado o limpiando la búsqueda.'}
               </p>
             </div>
           ) : (
-            <div className="uv-crud-list">
+            <div className="uv-mp-list">
               {filteredProducts.map((product) => (
                 <ProductManagementCard
                   key={product.id}

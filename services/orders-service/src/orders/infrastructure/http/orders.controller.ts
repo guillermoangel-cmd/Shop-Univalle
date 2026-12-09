@@ -26,6 +26,7 @@ import { GetOrderUseCase } from '../../application/use-cases/get-order.use-case.
 import { ListOrdersUseCase } from '../../application/use-cases/list-orders.use-case.js';
 import { RemoveCartItemUseCase } from '../../application/use-cases/remove-cart-item.use-case.js';
 import { UpdateOrderStatusUseCase } from '../../application/use-cases/update-order-status.use-case.js';
+import { UpdateOrderUseCase } from '../../application/use-cases/update-order.use-case.js';
 import {
   UpdateCartItemUseCase,
   type UpdateCartItemInput,
@@ -37,6 +38,7 @@ import {
 import type {
   CheckoutMode,
   OrderStatus,
+  UpdateOrderDetailsInput,
 } from '../../domain/entities/order.entity.js';
 import {
   OrdersAuthGuard,
@@ -57,6 +59,7 @@ export class OrdersController {
     private readonly listOrdersUseCase: ListOrdersUseCase,
     private readonly getOrderUseCase: GetOrderUseCase,
     private readonly updateOrderStatusUseCase: UpdateOrderStatusUseCase,
+    private readonly updateOrderUseCase: UpdateOrderUseCase,
   ) {}
 
   @Get('cart')
@@ -248,6 +251,24 @@ export class OrdersController {
     try {
       return await this.getOrderUseCase.execute(
         id,
+        request.user.sub,
+        request.user.role,
+      );
+    } catch (error) {
+      this.handleDomainError(error);
+    }
+  }
+
+  @Patch('orders/:id')
+  async updateOrder(
+    @Param('id') id: string,
+    @Body() body: UpdateOrderDetailsInput,
+    @Req() request: AuthenticatedOrdersRequest,
+  ) {
+    try {
+      return await this.updateOrderUseCase.execute(
+        id,
+        body ?? {},
         request.user.sub,
         request.user.role,
       );

@@ -102,9 +102,33 @@ function CartPage({
     number | null
   >(null)
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('PSE')
+  // Campos visuales (solo diseño demo; nunca se envían datos reales de tarjeta al backend)
+  const [cardHolder, setCardHolder] = useState('')
+  const [cardNumber, setCardNumber] = useState('')
+  const [cardExpiry, setCardExpiry] = useState('')
+  const [cardCvv, setCardCvv] = useState('')
+  const [pseBank, setPseBank] = useState('Bancolombia')
+  const [psePersonType, setPsePersonType] = useState('Natural')
+  const [pseDocument, setPseDocument] = useState('')
+  const [pseEmail, setPseEmail] = useState('')
+  const [cashPoint, setCashPoint] = useState('En mi dirección seleccionada')
+  const [cashPayForm, setCashPayForm] = useState('Efectivo exacto')
+  const [cashNote, setCashNote] = useState('')
   const [stockByProductId, setStockByProductId] = useState<
     Record<string, number>
   >({})
+
+  const formatCardNumberInput = (raw: string) =>
+    raw
+      .replace(/\D/g, '')
+      .slice(0, 16)
+      .replace(/(\d{4})(?=\d)/g, '$1 ')
+
+  const formatExpiryInput = (raw: string) => {
+    const digits = raw.replace(/\D/g, '').slice(0, 4)
+    if (digits.length <= 2) return digits
+    return `${digits.slice(0, 2)}/${digits.slice(2)}`
+  }
 
   useEffect(() => {
     let active = true
@@ -437,67 +461,180 @@ function CartPage({
           </p>
         )}
 
-        {/* Order Receipt Banner after checkout */}
+        {/* Order Confirmation Modal after checkout */}
         {lastOrder && (
-          <div className="uv-order-receipt" role="status">
-            <div>
-              <h4>¡Pedido {lastOrder.orderNumber} generado exitosamente!</h4>
-              <p>
-                Modalidad:{' '}
-                {lastOrder.checkoutMode === 'AUTHENTICATED'
-                  ? 'Integrante Univalle'
-                  : 'Invitado'}{' '}
-                · {lastOrder.totalItems} artículos · Envío por distancia:{' '}
-                <strong>{formatPrice(lastOrder.estimatedShipping)}</strong> ·
-                Total: <strong>{formatPrice(lastOrder.totalFinal)}</strong> ·
-                Estado:{' '}
-                <strong>
-                  {lastOrder.status === 'PAID'
-                    ? 'Pago aprobado'
-                    : 'Pago pendiente'}
-                </strong>
-                {lastPayment && (
-                  <>
-                    {' '}
-                    · Método: {lastPayment.payment.method}
-                    {lastPayment.payment.status === 'PENDING' &&
-                      ' (pago al recibir el pedido)'}
-                  </>
+          <div
+            className="uv-checkout-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="uv-checkout-modal-title"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) setLastOrder(null)
+            }}
+          >
+            <div className="uv-checkout-modal">
+              <button
+                type="button"
+                className="uv-checkout-modal-close"
+                onClick={() => setLastOrder(null)}
+                aria-label="Cerrar confirmación de pedido"
+              >
+                ✕
+              </button>
+
+              <div
+                className={`uv-checkout-modal-icon ${lastOrder.status === 'PAID' ? 'paid' : 'pending'}`}
+                aria-hidden="true"
+              >
+                {lastOrder.status === 'PAID' ? (
+                  <svg
+                    width="30"
+                    height="30"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                ) : (
+                  <svg
+                    width="30"
+                    height="30"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <circle cx="12" cy="12" r="10" />
+                    <polyline points="12 6 12 12 16 14" />
+                  </svg>
                 )}
-                {' '}· Guardado en tu Historial de Pedidos
+              </div>
+
+              <span className="uv-checkout-modal-badge">
+                ORDEN #{lastOrder.orderNumber}
+              </span>
+              <h3 id="uv-checkout-modal-title">
+                {lastOrder.status === 'PAID'
+                  ? '¡Compra confirmada exitosamente!'
+                  : '¡Pedido registrado correctamente!'}
+              </h3>
+              <p className="uv-checkout-modal-subtitle">
+                {lastOrder.status === 'PAID'
+                  ? 'Tu pago sandbox fue aprobado y ya estamos listos para preparar tu pedido.'
+                  : lastPayment?.payment.method === 'CAMPUS_CASH'
+                    ? 'Tu pedido quedó reservado para pago contraentrega en el punto seleccionado.'
+                    : 'Tu pedido quedó registrado con pago pendiente.'}
               </p>
+
+              {/* Mini Order Status Preview */}
+              <div className="uv-checkout-mini-steps" aria-label="Estado inicial del pedido">
+                <div className="uv-mini-step active">
+                  <span className="uv-mini-dot">✓</span>
+                  <span>{lastOrder.status === 'PAID' ? 'Pagado' : 'Pendiente'}</span>
+                </div>
+                <span className="uv-mini-line" />
+                <div className="uv-mini-step">
+                  <span className="uv-mini-dot">2</span>
+                  <span>Preparando</span>
+                </div>
+                <span className="uv-mini-line" />
+                <div className="uv-mini-step">
+                  <span className="uv-mini-dot">3</span>
+                  <span>Enviando</span>
+                </div>
+                <span className="uv-mini-line" />
+                <div className="uv-mini-step">
+                  <span className="uv-mini-dot">4</span>
+                  <span>Entregado</span>
+                </div>
+              </div>
+
+              <div className="uv-checkout-summary-grid">
+                <div>
+                  <span>Total del pedido</span>
+                  <strong>{formatPrice(lastOrder.totalFinal)}</strong>
+                </div>
+                <div>
+                  <span>Método de pago</span>
+                  <strong>
+                    {lastPayment?.payment.method === 'CARD'
+                      ? 'Tarjeta (Demo)'
+                      : lastPayment?.payment.method === 'CAMPUS_CASH'
+                        ? 'Contraentrega UV'
+                        : lastPayment?.payment.method === 'PSE'
+                          ? 'PSE Institucional'
+                          : paymentMethod === 'CARD'
+                            ? 'Tarjeta (Demo)'
+                            : paymentMethod === 'CAMPUS_CASH'
+                              ? 'Contraentrega UV'
+                              : 'PSE Institucional'}
+                  </strong>
+                </div>
+                <div>
+                  <span>Artículos</span>
+                  <strong>
+                    {lastOrder.totalItems}{' '}
+                    {lastOrder.totalItems === 1 ? 'unidad' : 'unidades'} · Envío{' '}
+                    {formatPrice(lastOrder.estimatedShipping)}
+                  </strong>
+                </div>
+                <div>
+                  <span>Dirección de entrega</span>
+                  <strong>{lastOrder.deliveryAddress}</strong>
+                </div>
+              </div>
+
               {paymentError && (
-                <p className="profile-feedback error" role="alert">
+                <p className="uv-checkout-modal-error" role="alert">
                   {paymentError}
                 </p>
               )}
-            </div>
-            <div className="uv-receipt-actions">
-              {lastOrder.status === 'PENDING_PAYMENT' &&
-                (!lastPayment || lastPayment.payment.status === 'DECLINED') && (
-                  <button
-                    type="button"
-                    className="uv-btn-outline"
-                    onClick={() => void handleRetryPayment()}
-                    disabled={retryingPayment}
-                  >
-                    {retryingPayment ? 'Reintentando…' : 'Reintentar pago'}
-                  </button>
-                )}
-              <button
-                type="button"
-                className="uv-btn-outline"
-                onClick={onOpenHistory ?? onOpenProfile}
-              >
-                Ver en Mi Historial
-              </button>
-              <button
-                type="button"
-                className="uv-btn-outline"
-                onClick={() => setLastOrder(null)}
-              >
-                Cerrar
-              </button>
+
+              <p className="uv-checkout-modal-tip">
+                ¿Te equivocaste de dirección o ya no quieres un producto? Puedes{' '}
+                <strong>editar o cancelar tu pedido</strong> desde el Historial
+                antes de que entre en estado <strong>Enviando</strong>.
+              </p>
+
+              <div className="uv-checkout-modal-actions">
+                {lastOrder.status === 'PENDING_PAYMENT' &&
+                  (!lastPayment || lastPayment.payment.status === 'DECLINED') && (
+                    <button
+                      type="button"
+                      className="uv-btn-outline"
+                      onClick={() => void handleRetryPayment()}
+                      disabled={retryingPayment}
+                    >
+                      {retryingPayment ? 'Reintentando…' : 'Reintentar pago'}
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  className="uv-checkout-modal-secondary"
+                  onClick={() => {
+                    setLastOrder(null)
+                    onBackToCatalog()
+                  }}
+                >
+                  Seguir comprando
+                </button>
+                <button
+                  type="button"
+                  className="uv-checkout-modal-primary"
+                  onClick={() => {
+                    setLastOrder(null)
+                    ;(onOpenHistory ?? onOpenProfile)()
+                  }}
+                >
+                  Ver seguimiento en Historial →
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -885,9 +1022,186 @@ function CartPage({
                   Contraentrega UV
                 </button>
               </div>
-              <p>
-                Pago de demostración: no se realizan cobros reales ni se
-                solicitan datos de tarjeta.
+              {/* Demo Payment Fields (UI only — never sent or stored on server) */}
+              {paymentMethod === 'CARD' && (
+                <div className="uv-payment-demo-form">
+                  <div className="uv-payment-field">
+                    <div className="uv-payment-field-header">
+                      <label htmlFor="uv-demo-card-holder">
+                        Nombre en la tarjeta
+                      </label>
+                      <span className="uv-card-brand-pill">VISA · MC</span>
+                    </div>
+                    <input
+                      id="uv-demo-card-holder"
+                      type="text"
+                      placeholder="Ej. Estudiante Demo"
+                      value={cardHolder}
+                      onChange={(e) => setCardHolder(e.target.value)}
+                      autoComplete="off"
+                    />
+                  </div>
+                  <div className="uv-payment-field">
+                    <label htmlFor="uv-demo-card-number">
+                      Número de tarjeta
+                    </label>
+                    <input
+                      id="uv-demo-card-number"
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="4532 1800 9012 3456"
+                      value={cardNumber}
+                      onChange={(e) =>
+                        setCardNumber(formatCardNumberInput(e.target.value))
+                      }
+                      autoComplete="off"
+                    />
+                  </div>
+                  <div className="uv-payment-field-row">
+                    <div className="uv-payment-field">
+                      <label htmlFor="uv-demo-card-exp">Vencimiento</label>
+                      <input
+                        id="uv-demo-card-exp"
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="MM/AA"
+                        value={cardExpiry}
+                        onChange={(e) =>
+                          setCardExpiry(formatExpiryInput(e.target.value))
+                        }
+                        autoComplete="off"
+                      />
+                    </div>
+                    <div className="uv-payment-field">
+                      <label htmlFor="uv-demo-card-cvv">CVV</label>
+                      <input
+                        id="uv-demo-card-cvv"
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={4}
+                        placeholder="•••"
+                        value={cardCvv}
+                        onChange={(e) =>
+                          setCardCvv(e.target.value.replace(/\D/g, '').slice(0, 4))
+                        }
+                        autoComplete="off"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {paymentMethod === 'PSE' && (
+                <div className="uv-payment-demo-form">
+                  <div className="uv-payment-field">
+                    <label htmlFor="uv-demo-pse-bank">Entidad bancaria</label>
+                    <select
+                      id="uv-demo-pse-bank"
+                      value={pseBank}
+                      onChange={(e) => setPseBank(e.target.value)}
+                    >
+                      <option value="Bancolombia">Bancolombia</option>
+                      <option value="Davivienda">Davivienda</option>
+                      <option value="Banco de Bogotá">Banco de Bogotá</option>
+                      <option value="BBVA Colombia">BBVA Colombia</option>
+                      <option value="Nequi">Nequi</option>
+                      <option value="Banco de Occidente">Banco de Occidente</option>
+                      <option value="Banco Popular">Banco Popular</option>
+                    </select>
+                  </div>
+                  <div className="uv-payment-field-row">
+                    <div className="uv-payment-field">
+                      <label htmlFor="uv-demo-pse-person">Tipo persona</label>
+                      <select
+                        id="uv-demo-pse-person"
+                        value={psePersonType}
+                        onChange={(e) => setPsePersonType(e.target.value)}
+                      >
+                        <option value="Natural">Natural</option>
+                        <option value="Jurídica">Jurídica</option>
+                      </select>
+                    </div>
+                    <div className="uv-payment-field">
+                      <label htmlFor="uv-demo-pse-doc">Documento (CC/TI)</label>
+                      <input
+                        id="uv-demo-pse-doc"
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="1107000000"
+                        value={pseDocument}
+                        onChange={(e) =>
+                          setPseDocument(e.target.value.replace(/\D/g, '').slice(0, 14))
+                        }
+                      />
+                    </div>
+                  </div>
+                  <div className="uv-payment-field">
+                    <label htmlFor="uv-demo-pse-email">Correo registrado PSE</label>
+                    <input
+                      id="uv-demo-pse-email"
+                      type="email"
+                      placeholder="nombre@correounivalle.edu.co"
+                      value={pseEmail}
+                      onChange={(e) => setPseEmail(e.target.value)}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {paymentMethod === 'CAMPUS_CASH' && (
+                <div className="uv-payment-demo-form">
+                  <div className="uv-payment-field">
+                    <label htmlFor="uv-demo-cash-point">
+                      Punto de entrega / encuentro
+                    </label>
+                    <select
+                      id="uv-demo-cash-point"
+                      value={cashPoint}
+                      onChange={(e) => setCashPoint(e.target.value)}
+                    >
+                      <option value="En mi dirección seleccionada">
+                        En mi dirección seleccionada
+                      </option>
+                      <option value="Campus Meléndez — Portería Pasoancho">
+                        Campus Meléndez — Portería Pasoancho
+                      </option>
+                      <option value="Campus Meléndez — Plazoleta Ingenierías">
+                        Campus Meléndez — Plazoleta Ingenierías
+                      </option>
+                      <option value="Campus San Fernando">
+                        Campus San Fernando
+                      </option>
+                    </select>
+                  </div>
+                  <div className="uv-payment-field-row">
+                    <div className="uv-payment-field">
+                      <label htmlFor="uv-demo-cash-form">Pagar al recibir con</label>
+                      <select
+                        id="uv-demo-cash-form"
+                        value={cashPayForm}
+                        onChange={(e) => setCashPayForm(e.target.value)}
+                      >
+                        <option value="Efectivo exacto">Efectivo exacto</option>
+                        <option value="Nequi / Daviplata">Nequi / Daviplata</option>
+                      </select>
+                    </div>
+                    <div className="uv-payment-field">
+                      <label htmlFor="uv-demo-cash-note">Nota / Celular</label>
+                      <input
+                        id="uv-demo-cash-note"
+                        type="text"
+                        placeholder="Ej. 300 123 4567"
+                        value={cashNote}
+                        onChange={(e) => setCashNote(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <p className="uv-payment-demo-disclaimer">
+                Modo demo: campos solo visuales, no se realizan cobros ni se
+                almacenan datos de pago reales.
               </p>
             </div>
 

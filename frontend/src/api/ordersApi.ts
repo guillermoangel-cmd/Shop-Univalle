@@ -1,6 +1,7 @@
 import type {
   CartState,
   OrderReceipt,
+  OrderStatus,
   PaymentMethod,
   PaymentResult,
 } from '../types/cart'
@@ -214,7 +215,7 @@ export function fetchCustomerOrders(
 
 export function updateCustomerOrderStatus(
   orderId: string,
-  status: 'PAID' | 'CANCELLED',
+  status: OrderStatus,
   accessToken: string,
 ): Promise<OrderReceipt> {
   return requestJson(
@@ -223,6 +224,22 @@ export function updateCustomerOrderStatus(
     'No se pudo actualizar el estado del pedido.',
     {
       ...jsonBody({ status }),
+      method: 'PATCH',
+    },
+  )
+}
+
+export function updateCustomerOrderDetails(
+  orderId: string,
+  patch: { deliveryAddress?: string; removeProductIds?: string[] },
+  accessToken: string,
+): Promise<OrderReceipt> {
+  return requestJson(
+    `/api/orders/${encodeURIComponent(orderId)}`,
+    accessToken,
+    'No se pudo editar el pedido.',
+    {
+      ...jsonBody(patch),
       method: 'PATCH',
     },
   )

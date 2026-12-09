@@ -195,6 +195,55 @@ export class OrderMongoRepositoryAdapter implements OrderRepository {
     return null;
   }
 
+  async updateOrder(order: OrderEntity): Promise<OrderEntity | null> {
+    if (!order.id) return null;
+
+    if (!this.isMongoConnected() || !Types.ObjectId.isValid(order.id)) {
+      const index = this.memoryOrders.findIndex((o) => o.id === order.id);
+      if (index === -1) return null;
+      this.memoryOrders[index] = order;
+      return order;
+    }
+
+    try {
+      const record = await this.orderModel
+        .findByIdAndUpdate(
+          order.id,
+          {
+            $set: {
+              deliveryAddress: order.deliveryAddress,
+              items: order.items.map((item) => ({
+                productId: item.productId,
+                name: item.name,
+                category: item.category,
+                description: item.description,
+                imageUrl: item.imageUrl,
+                price: item.price,
+                quantity: item.quantity,
+                selected: item.selected,
+                favorite: item.favorite,
+              })),
+              totalItems: order.totalItems,
+              subtotal: order.subtotal,
+              discountAmount: order.discountAmount,
+              estimatedShipping: order.estimatedShipping,
+              taxes: order.taxes,
+              totalFinal: order.totalFinal,
+              status: order.status,
+            },
+          },
+          { returnDocument: 'after', runValidators: true },
+        )
+        .exec();
+      return record ? this.toEntity(record) : null;
+    } catch {
+      const index = this.memoryOrders.findIndex((o) => o.id === order.id);
+      if (index === -1) return null;
+      this.memoryOrders[index] = order;
+      return order;
+    }
+  }
+
   private toEntity(record: HydratedDocument<OrderMongoDocument>): OrderEntity {
     const items = (record.items ?? []).map(
       (item) =>

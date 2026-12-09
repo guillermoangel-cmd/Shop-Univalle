@@ -1,5 +1,9 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import {
+  ORDER_STATUSES,
+  type OrderStatus,
+} from '../../domain/entities/order.entity.js';
+import {
   CartItemSubdocument,
   CartItemSubdocumentSchema,
 } from './cart-mongo.schema.js';
@@ -47,10 +51,10 @@ export class OrderMongoDocument {
 
   @Prop({
     required: true,
-    enum: ['PENDING_PAYMENT', 'PAID', 'CANCELLED'],
+    enum: ORDER_STATUSES,
     default: 'PENDING_PAYMENT',
   })
-  status!: 'PENDING_PAYMENT' | 'PAID' | 'CANCELLED';
+  status!: OrderStatus;
 
   @Prop({ type: String, default: null })
   paymentId!: string | null;

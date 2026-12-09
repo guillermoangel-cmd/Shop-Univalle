@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import {
   fetchCustomerOrders,
   processOrderPayment,
+  updateCustomerOrderDetails,
   updateCustomerOrderStatus,
 } from '../../api/ordersApi'
 import {
@@ -14,7 +15,11 @@ import {
   type CurrentUser,
   type StoreProfile,
 } from '../../api/usersApi'
-import type { OrderReceipt, PaymentMethod } from '../../types/cart'
+import type {
+  OrderReceipt,
+  OrderStatus,
+  PaymentMethod,
+} from '../../types/cart'
 import {
   UNIVALLE_SHIPPING_ZONES,
   calculateShippingByDistance,
@@ -31,6 +36,90 @@ const copFormatter = new Intl.NumberFormat('es-CO', {
 
 function formatPrice(value: number): string {
   return copFormatter.format(value).replace(/\s+/g, '')
+}
+
+const ORDER_TRACKING_STEPS: { status: OrderStatus; label: string }[] = [
+  { status: 'PAID', label: 'Pagado' },
+  { status: 'PREPARING', label: 'Preparando' },
+  { status: 'SHIPPING', label: 'Enviando' },
+  { status: 'OUT_FOR_DELIVERY', label: 'En reparto' },
+  { status: 'DELIVERED', label: 'Entregado' },
+]
+
+function getOrderStatusMeta(status: OrderStatus): {
+  label: string
+  tone: string
+  stepIndex: number
+  editable: boolean
+  nextStatus: OrderStatus | null
+  nextLabel: string
+} {
+  switch (status) {
+    case 'PENDING_PAYMENT':
+      return {
+        label: 'PENDIENTE DE PAGO',
+        tone: 'pending',
+        stepIndex: -1,
+        editable: true,
+        nextStatus: null,
+        nextLabel: '',
+      }
+    case 'PAID':
+      return {
+        label: 'PAGADO',
+        tone: 'paid',
+        stepIndex: 0,
+        editable: true,
+        nextStatus: 'PREPARING',
+        nextLabel: 'Simular: Preparando →',
+      }
+    case 'PREPARING':
+      return {
+        label: 'PREPARANDO',
+        tone: 'preparing',
+        stepIndex: 1,
+        editable: true,
+        nextStatus: 'SHIPPING',
+        nextLabel: 'Simular: Enviando →',
+      }
+    case 'SHIPPING':
+      return {
+        label: 'ENVIANDO',
+        tone: 'shipping',
+        stepIndex: 2,
+        editable: false,
+        nextStatus: 'OUT_FOR_DELIVERY',
+        nextLabel: 'Simular: En reparto →',
+      }
+    case 'OUT_FOR_DELIVERY':
+      return {
+        label: 'EN REPARTO',
+        tone: 'delivery',
+        stepIndex: 3,
+        editable: false,
+        nextStatus: 'DELIVERED',
+        nextLabel: 'Confirmar Entrega ✓',
+      }
+    case 'DELIVERED':
+      return {
+        label: 'ENTREGADO',
+        tone: 'delivered',
+        stepIndex: 4,
+        editable: false,
+        nextStatus: null,
+        nextLabel: '',
+      }
+    case 'CANCELLED':
+    default:
+      return {
+        label: 'CANCELADO',
+        tone: 'cancelled',
+        stepIndex: -2,
+        editable: false,
+        nextStatus: null,
+        nextLabel: '',
+      }
+  }
 }
 
 interface ProfilePageProps {
@@ -80,6 +169,11 @@ function ProfilePage({
   const [orders, setOrders] = useState<OrderReceipt[]>([])
   const [ordersLoading, setOrdersLoading] = useState(false)
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null)
+  const [updatingStatusOrderId, setUpdatingStatusOrderId] = useState<string | null>(null)
+  const [editingOrderId, setEditingOrderId] = useState<string | null>(null)
+  const [editAddressDraft, setEditAddressDraft] = useState('')
+  const [editRemovedProductIds, setEditRemovedProductIds] = useState<string[]>([])
+  const [savingOrderEdit, setSavingOrderEdit] = useState(false)
 
   const [nickname, setNickname] = useState('')
   const [storeAddress, setStoreAddress] = useState('')
@@ -328,6 +422,9 @@ function ProfilePage({
       setOrders((prev) =>
         prev.map((order) => (order.id === orderId ? updated : order)),
       )
+      if (editingOrderId === orderId) {
+        setEditingOrderId(null)
+      }
       setMessage(
         `Pedido #${updated.orderNumber} cancelado y existencias restauradas al inventario del catálogo.`,
       )
@@ -339,6 +436,101 @@ function ProfilePage({
       )
     } finally {
       setCancellingOrderId(null)
+    }
+  }
+
+  async function handleAdvanceOrderStatus(
+    order: OrderReceipt,
+    nextStatus: OrderStatus,
+  ) {
+    if (!order.id) return
+    setUpdatingStatusOrderId(order.id)
+    setError('')
+    setMessage('')
+    try {
+      const updated = await updateCustomerOrderStatus(
+        order.id,
+        nextStatus,
+        accessToken,
+      )
+      setOrders((prev) =>
+        prev.map((item) => (item.id === order.id ? updated : item)),
+      )
+      if (editingOrderId === order.id && !getOrderStatusMeta(nextStatus).editable) {
+        setEditingOrderId(null)
+      }
+      setMessage(
+        `Pedido #${updated.orderNumber} actualizado al estado: ${getOrderStatusMeta(updated.status).label}.`,
+      )
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'No se pudo actualizar el estado del pedido.',
+      )
+    } finally {
+      setUpdatingStatusOrderId(null)
+    }
+  }
+
+  function startEditingOrder(order: OrderReceipt) {
+    if (!order.id) return
+    setEditingOrderId(order.id)
+    setEditAddressDraft(order.deliveryAddress)
+    setEditRemovedProductIds([])
+    setError('')
+    setMessage('')
+  }
+
+  function toggleRemoveOrderItem(productId: string, totalDistinct: number) {
+    setEditRemovedProductIds((current) => {
+      if (current.includes(productId)) {
+        return current.filter((id) => id !== productId)
+      }
+      if (current.length + 1 >= totalDistinct) {
+        return current
+      }
+      return [...current, productId]
+    })
+  }
+
+  async function handleSaveOrderEdit(order: OrderReceipt) {
+    if (!order.id) return
+    const trimmedAddress = editAddressDraft.trim()
+    if (!trimmedAddress) {
+      setError('Ingresa una dirección de entrega válida antes de guardar.')
+      return
+    }
+    setSavingOrderEdit(true)
+    setError('')
+    setMessage('')
+    try {
+      const updated = await updateCustomerOrderDetails(
+        order.id,
+        {
+          deliveryAddress: trimmedAddress,
+          removeProductIds: editRemovedProductIds,
+        },
+        accessToken,
+      )
+      setOrders((prev) =>
+        prev.map((item) => (item.id === order.id ? updated : item)),
+      )
+      setEditingOrderId(null)
+      setEditRemovedProductIds([])
+      setMessage(
+        editRemovedProductIds.length > 0
+          ? `Pedido #${updated.orderNumber} actualizado. Los productos retirados regresaron al inventario.`
+          : `Dirección de entrega del pedido #${updated.orderNumber} actualizada correctamente.`,
+      )
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'No se pudo guardar la edición del pedido.',
+      )
+    } finally {
+      setSavingOrderEdit(false)
     }
   }
 
@@ -483,14 +675,34 @@ function ProfilePage({
             </div>
             <div>
               <p className="uv-subpage-eyebrow">
-                CUENTA INSTITUCIONAL · {roleLabel.toUpperCase()}
+                Cuenta institucional · {roleLabel}
               </p>
               <h1 className="uv-subpage-title">{displayName}</h1>
               <p className="uv-subpage-desc">
-                {displayEmail || 'Comunidad Universidad del Valle'} · Administra
-                tu tienda y tus direcciones con cálculo de envío por distancia.
+                {displayEmail || 'Comunidad Universidad del Valle'} · Gestiona
+                tu tienda y tus direcciones de entrega.
               </p>
             </div>
+          </div>
+
+          <div className="uv-subpage-hero-actions">
+            {storeProfile && (
+              <span className="uv-meta-pill">
+                <span
+                  className={`uv-meta-pill-dot ${storeProfile.active ? '' : 'inactive'}`}
+                />
+                {storeProfile.active ? 'Tienda activa' : 'Tienda inactiva'}
+              </span>
+            )}
+            {user && (
+              <span className="uv-meta-pill">
+                {user.addresses.length}{' '}
+                {user.addresses.length === 1 ? 'dirección' : 'direcciones'}
+              </span>
+            )}
+            <span className="uv-meta-pill">
+              {orders.length} {orders.length === 1 ? 'pedido' : 'pedidos'}
+            </span>
           </div>
         </div>
 
@@ -521,240 +733,284 @@ function ProfilePage({
 
         {/* TAB 1: STORE PROFILE & DELIVERY ADDRESSES WITH DISTANCE CALCULATOR */}
         {activeTab === 'account' && user && storeProfile && (
-          <div className="uv-crud-forms-grid">
-            {/* Store Profile Configuration Card */}
-            <section
-              className="uv-crud-card"
-              aria-labelledby="store-profile-title"
-            >
-              <div className="uv-crud-card-header">
-                <h2 id="store-profile-title">Mi Perfil de Vendedor / Tienda</h2>
-                <span
-                  className={`uv-status-badge ${storeProfile.active ? 'active' : 'inactive'}`}
-                >
-                  {storeProfile.active ? 'Tienda Activa' : 'Tienda Inactiva'}
-                </span>
-              </div>
-
-              <p className="uv-profile-card-note">
-                Este nombre o apodo se muestra públicamente como{' '}
-                <strong>Vendedor</strong> en cada uno de los productos que
-                publiques en el catálogo.
-              </p>
-
-              <form className="uv-profile-form-stack" onSubmit={saveStore}>
-                <label className="uv-crud-field">
-                  <span>Apodo / Nombre público de tu tienda</span>
-                  <input
-                    required
-                    minLength={2}
-                    maxLength={80}
-                    placeholder="Ej. Librería Ingeniería UV / Tienda de Juan"
-                    value={nickname}
-                    onChange={(event) => setNickname(event.target.value)}
-                  />
-                </label>
-
-                <label className="uv-crud-field">
-                  <span>Ubicación o sede de despacho en Univalle</span>
-                  <input
-                    maxLength={180}
-                    placeholder="Ej. Campus Meléndez · Edificio E20"
-                    value={storeAddress}
-                    onChange={(event) => setStoreAddress(event.target.value)}
-                  />
-                </label>
-
-                <label className="uv-crud-field">
-                  <span>Tarifa base de despacho (COP)</span>
-                  <input
-                    required
-                    type="number"
-                    min="0"
-                    step="1"
-                    value={shippingCost}
-                    onChange={(event) => setShippingCost(event.target.value)}
-                  />
-                </label>
-
-                <div className="uv-profile-shipping-preview">
-                  <span>Vendedor visible en catálogo como:</span>
-                  <strong>{nickname || displayName}</strong>
+          <div className="uv-profile-workspace">
+            {/* Left Column: Seller / Store Profile Configuration */}
+            <aside className="uv-profile-sidebar-sticky">
+              <section
+                className="uv-crud-card"
+                aria-labelledby="store-profile-title"
+              >
+                <div className="uv-crud-card-header">
+                  <div className="uv-section-title-group">
+                    <h2 id="store-profile-title">Perfil de vendedor</h2>
+                    <p>Cómo te ven los compradores en el catálogo</p>
+                  </div>
+                  <span
+                    className={`uv-status-badge ${storeProfile.active ? 'active' : 'inactive'}`}
+                  >
+                    {storeProfile.active ? 'Activa' : 'Inactiva'}
+                  </span>
                 </div>
 
-                <button
-                  className="uv-crud-btn primary full"
-                  type="submit"
-                  disabled={saving}
-                >
-                  {saving ? 'Guardando…' : 'Guardar Perfil de Tienda'}
-                </button>
-              </form>
-            </section>
+                {/* Live Seller Identity Preview */}
+                <div className="uv-seller-preview-card">
+                  <div className="uv-seller-preview-avatar">
+                    {(nickname || displayName).slice(0, 1).toUpperCase()}
+                  </div>
+                  <div className="uv-seller-preview-meta">
+                    <span className="uv-seller-preview-kicker">
+                      Vista previa en catálogo
+                    </span>
+                    <strong>{nickname.trim() || displayName}</strong>
+                    <span>
+                      {storeAddress.trim() || 'Campus Universidad del Valle'} ·
+                      Despacho base:{' '}
+                      {formatPrice(Math.max(0, Number(shippingCost) || 0))}
+                    </span>
+                  </div>
+                </div>
 
-            {/* Delivery Addresses Card with Distance Shipping Logic */}
-            <section className="uv-crud-card" aria-labelledby="addresses-title">
-              <div className="uv-crud-card-header">
-                <h2 id="addresses-title">
-                  Mis Direcciones de Entrega (Tarifa por Distancia)
-                </h2>
-                <span>{user.addresses.length} registradas</span>
-              </div>
-
-              <form className="uv-profile-form-stack" onSubmit={createAddress}>
-                <div className="uv-crud-grid-2">
+                <form className="uv-profile-form-stack" onSubmit={saveStore}>
                   <label className="uv-crud-field">
-                    <span>Etiqueta</span>
+                    <span>Apodo o nombre público de tu tienda</span>
                     <input
                       required
-                      maxLength={40}
-                      placeholder="Casa, Campus Meléndez, Apto"
-                      value={label}
-                      onChange={(event) => setLabel(event.target.value)}
+                      minLength={2}
+                      maxLength={80}
+                      placeholder="Ej. Librería Ingeniería UV / Tienda de Juan"
+                      value={nickname}
+                      onChange={(event) => setNickname(event.target.value)}
                     />
                   </label>
+
                   <label className="uv-crud-field">
-                    <span>Dirección de entrega</span>
+                    <span>Ubicación o sede de despacho</span>
                     <input
-                      required
                       maxLength={180}
-                      placeholder="Calle 13 # 100-00 / Cra 80 # 16-20"
-                      value={address}
-                      onChange={(event) => setAddress(event.target.value)}
+                      placeholder="Ej. Campus Meléndez · Edificio E20"
+                      value={storeAddress}
+                      onChange={(event) => setStoreAddress(event.target.value)}
                     />
                   </label>
+
+                  <label className="uv-crud-field">
+                    <span>Tarifa base de despacho (COP)</span>
+                    <input
+                      required
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={shippingCost}
+                      onChange={(event) => setShippingCost(event.target.value)}
+                    />
+                  </label>
+
+                  <div className="uv-card-footer-end">
+                    <button
+                      className="uv-crud-btn primary full"
+                      type="submit"
+                      disabled={saving}
+                    >
+                      {saving ? 'Guardando…' : 'Guardar perfil de tienda'}
+                    </button>
+                  </div>
+                </form>
+              </section>
+            </aside>
+
+            {/* Right Column: Saved Addresses + New Address & Distance Calculator */}
+            <div className="uv-profile-main-stack">
+              {/* Card 1: Saved Addresses */}
+              <section
+                className="uv-crud-card"
+                aria-labelledby="addresses-title"
+              >
+                <div className="uv-crud-card-header">
+                  <div className="uv-section-title-group">
+                    <h2 id="addresses-title">Mis direcciones guardadas</h2>
+                    <p>
+                      Elige tu dirección predeterminada para calcular el costo de
+                      envío en tus compras
+                    </p>
+                  </div>
+                  <span className="uv-meta-pill">
+                    {user.addresses.length} registradas
+                  </span>
                 </div>
 
-                {/* Distance & Zone Selector from Univalle */}
-                <div className="uv-distance-calc-box">
+                <div className="uv-address-list">
+                  {user.addresses.length === 0 ? (
+                    <p className="uv-crud-empty">
+                      Aún no tienes direcciones registradas. Agrega tu primera
+                      dirección abajo para calcular el envío por distancia y
+                      agilizar tus pedidos.
+                    </p>
+                  ) : (
+                    user.addresses.map((item) => {
+                      const selected = user.selectedAddressId === item.id
+                      const addrShipping = calculateShippingForAddress(item)
+                      return (
+                        <article
+                          className={`uv-address-card ${selected ? 'selected' : ''}`}
+                          key={item.id}
+                        >
+                          <div className="uv-address-card-info">
+                            <div className="uv-address-card-top">
+                              <strong>{item.label}</strong>
+                              {selected && (
+                                <span className="uv-status-badge active">
+                                  Predeterminada
+                                </span>
+                              )}
+                              <span className="uv-address-shipping-pill">
+                                {addrShipping.distanceKm} km · Envío{' '}
+                                {formatPrice(addrShipping.shippingCost)}
+                              </span>
+                            </div>
+                            <p>{item.address}</p>
+                            {item.details && <span>{item.details}</span>}
+                          </div>
+
+                          <div className="uv-crud-row-actions">
+                            {!selected && (
+                              <button
+                                className="uv-crud-btn secondary"
+                                type="button"
+                                disabled={saving}
+                                onClick={() => void selectAddress(item.id)}
+                              >
+                                Elegir
+                              </button>
+                            )}
+                            <button
+                              className="uv-crud-btn danger"
+                              type="button"
+                              disabled={saving}
+                              onClick={() => void deleteAddress(item.id)}
+                            >
+                              Eliminar
+                            </button>
+                          </div>
+                        </article>
+                      )
+                    })
+                  )}
+                </div>
+              </section>
+
+              {/* Card 2: Add New Address & Distance Calculator */}
+              <section
+                className="uv-crud-card"
+                aria-labelledby="new-address-title"
+              >
+                <div className="uv-crud-card-header">
+                  <div className="uv-section-title-group">
+                    <h2 id="new-address-title">Agregar nueva dirección</h2>
+                    <p>
+                      La tarifa de envío se calcula automáticamente según la
+                      distancia desde el campus
+                    </p>
+                  </div>
+                </div>
+
+                <form className="uv-profile-form-stack" onSubmit={createAddress}>
                   <div className="uv-crud-grid-2">
                     <label className="uv-crud-field">
-                      <span>Zona de destino respecto a Univalle</span>
-                      <select
-                        value={selectedZoneId}
-                        onChange={(e) => {
-                          const nextZoneId = e.target.value
-                          setSelectedZoneId(nextZoneId)
-                          const z = UNIVALLE_SHIPPING_ZONES.find(
-                            (item) => item.id === nextZoneId,
-                          )
-                          if (z) setDistanceKm(z.defaultDistanceKm)
-                        }}
-                      >
-                        {UNIVALLE_SHIPPING_ZONES.map((z) => (
-                          <option key={z.id} value={z.id}>
-                            {z.name} (~{z.defaultDistanceKm} km)
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-
-                    <label className="uv-crud-field">
-                      <span>Distancia estimada desde Univalle (km)</span>
+                      <span>Etiqueta</span>
                       <input
-                        type="number"
-                        min="0.5"
-                        max="45"
-                        step="0.5"
-                        value={distanceKm}
-                        onChange={(e) =>
-                          setDistanceKm(Math.max(0.5, Number(e.target.value)))
-                        }
+                        required
+                        maxLength={40}
+                        placeholder="Ej. Casa, Campus Meléndez, Apto"
+                        value={label}
+                        onChange={(event) => setLabel(event.target.value)}
+                      />
+                    </label>
+                    <label className="uv-crud-field">
+                      <span>Dirección de entrega</span>
+                      <input
+                        required
+                        maxLength={180}
+                        placeholder="Ej. Calle 13 # 100-00 / Cra 80 # 16-20"
+                        value={address}
+                        onChange={(event) => setAddress(event.target.value)}
                       />
                     </label>
                   </div>
 
-                  <div className="uv-distance-calc-result">
-                    <span>
-                      A mayor distancia del campus, mayor valor de envío (
-                      <strong>{liveAddressShipping.distanceKm} km</strong>):
-                    </span>
-                    <strong>
-                      Envío estimado:{' '}
-                      {formatPrice(liveAddressShipping.shippingCost)}
-                    </strong>
+                  {/* Distance & Zone Selector from Univalle */}
+                  <div className="uv-distance-calc-box">
+                    <div className="uv-crud-grid-2">
+                      <label className="uv-crud-field">
+                        <span>Zona respecto a Univalle</span>
+                        <select
+                          value={selectedZoneId}
+                          onChange={(e) => {
+                            const nextZoneId = e.target.value
+                            setSelectedZoneId(nextZoneId)
+                            const z = UNIVALLE_SHIPPING_ZONES.find(
+                              (item) => item.id === nextZoneId,
+                            )
+                            if (z) setDistanceKm(z.defaultDistanceKm)
+                          }}
+                        >
+                          {UNIVALLE_SHIPPING_ZONES.map((z) => (
+                            <option key={z.id} value={z.id}>
+                              {z.name} (~{z.defaultDistanceKm} km)
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="uv-crud-field">
+                        <span>Distancia estimada (km)</span>
+                        <input
+                          type="number"
+                          min="0.5"
+                          max="45"
+                          step="0.5"
+                          value={distanceKm}
+                          onChange={(e) =>
+                            setDistanceKm(Math.max(0.5, Number(e.target.value)))
+                          }
+                        />
+                      </label>
+                    </div>
+
+                    <div className="uv-distance-calc-result">
+                      <span>
+                        Tarifa calculada para{' '}
+                        <strong>{liveAddressShipping.distanceKm} km</strong>{' '}
+                        desde el campus
+                      </span>
+                      <strong>
+                        Envío estimado:{' '}
+                        {formatPrice(liveAddressShipping.shippingCost)}
+                      </strong>
+                    </div>
                   </div>
-                </div>
 
-                <label className="uv-crud-field">
-                  <span>Punto de referencia / Portería (opcional)</span>
-                  <input
-                    maxLength={140}
-                    placeholder="Edificio E20, oficina 204, conjunto residencial..."
-                    value={details}
-                    onChange={(event) => setDetails(event.target.value)}
-                  />
-                </label>
+                  <label className="uv-crud-field">
+                    <span>Punto de referencia o portería (opcional)</span>
+                    <input
+                      maxLength={140}
+                      placeholder="Edificio E20, oficina 204, conjunto residencial..."
+                      value={details}
+                      onChange={(event) => setDetails(event.target.value)}
+                    />
+                  </label>
 
-                <button
-                  className="uv-crud-btn secondary full"
-                  type="submit"
-                  disabled={saving}
-                >
-                  + Agregar Dirección con Tarifa de Envío
-                </button>
-              </form>
-
-              <div className="uv-address-list">
-                {user.addresses.length === 0 ? (
-                  <p className="uv-crud-empty">
-                    Aún no tienes direcciones registradas. Agrega una para
-                    calcular el envío según la distancia y finalizar tus compras.
-                  </p>
-                ) : (
-                  user.addresses.map((item) => {
-                    const selected = user.selectedAddressId === item.id
-                    const addrShipping = calculateShippingForAddress(item)
-                    return (
-                      <article
-                        className={`uv-address-card ${selected ? 'selected' : ''}`}
-                        key={item.id}
-                      >
-                        <div className="uv-address-card-info">
-                          <div className="uv-address-card-top">
-                            <strong>{item.label}</strong>
-                            {selected && (
-                              <span
-                                className="uv-status-badge active"
-                              >
-                                Predeterminada
-                              </span>
-                            )}
-                            <span className="uv-address-shipping-pill">
-                              {addrShipping.distanceKm} km · Envío:{' '}
-                              {formatPrice(addrShipping.shippingCost)}
-                            </span>
-                          </div>
-                          <p>{item.address}</p>
-                          {item.details && <span>{item.details}</span>}
-                        </div>
-
-                        <div className="uv-crud-row-actions">
-                          {!selected && (
-                            <button
-                              className="uv-crud-btn secondary"
-                              type="button"
-                              disabled={saving}
-                              onClick={() => void selectAddress(item.id)}
-                            >
-                              Elegir
-                            </button>
-                          )}
-                          <button
-                            className="uv-crud-btn danger"
-                            type="button"
-                            disabled={saving}
-                            onClick={() => void deleteAddress(item.id)}
-                          >
-                            Eliminar
-                          </button>
-                        </div>
-                      </article>
-                    )
-                  })
-                )}
-              </div>
-            </section>
+                  <div className="uv-card-footer-end">
+                    <button
+                      className="uv-crud-btn secondary"
+                      type="submit"
+                      disabled={saving}
+                    >
+                      + Guardar dirección
+                    </button>
+                  </div>
+                </form>
+              </section>
+            </div>
           </div>
         )}
 
@@ -808,6 +1064,15 @@ function ProfilePage({
                       })
                     : 'Reciente'
 
+                  const statusMeta = getOrderStatusMeta(order.status)
+                  const isEditingThisOrder =
+                    Boolean(order.id) && editingOrderId === order.id
+                  const isOrderBusy =
+                    cancellingOrderId === order.id ||
+                    payingOrderId === order.id ||
+                    updatingStatusOrderId === order.id ||
+                    (savingOrderEdit && isEditingThisOrder)
+
                   return (
                     <article
                       className="uv-order-history-card"
@@ -824,33 +1089,114 @@ function ProfilePage({
                         </div>
                         <div className="uv-order-header-right">
                           <span
-                            className={`uv-status-badge ${order.status === 'CANCELLED' ? 'inactive' : 'active'}`}
+                            className={`uv-order-status-pill tone-${statusMeta.tone}`}
                           >
-                            {order.status === 'PAID'
-                              ? 'PAGADO'
-                              : order.status === 'CANCELLED'
-                                ? 'CANCELADO'
-                                : 'CONFIRMADO · PENDIENTE PAGO'}
+                            {statusMeta.label}
                           </span>
                           <strong className="uv-order-total-highlight">
                             {formatPrice(order.totalFinal)}
                           </strong>
-                          {order.status === 'PENDING_PAYMENT' && order.id && (
-                            <button
-                              type="button"
-                              className="uv-crud-btn danger"
-                              disabled={
-                                cancellingOrderId === order.id ||
-                                payingOrderId !== null
-                              }
-                              onClick={() => void handleCancelOrder(order.id!)}
-                            >
-                              {cancellingOrderId === order.id
-                                ? 'Cancelando...'
-                                : 'Cancelar pedido'}
-                            </button>
-                          )}
                         </div>
+                      </div>
+
+                      {/* Order Tracking Progress Stepper */}
+                      {order.status === 'CANCELLED' ? (
+                        <div className="uv-order-cancelled-banner">
+                          <span>
+                            ✕ Este pedido fue cancelado y sus unidades fueron
+                            devueltas al inventario del catálogo.
+                          </span>
+                        </div>
+                      ) : (
+                        <div
+                          className="uv-order-stepper"
+                          aria-label={`Seguimiento del pedido ${order.orderNumber}`}
+                        >
+                          {ORDER_TRACKING_STEPS.map((step, index) => {
+                            const isCompleted = statusMeta.stepIndex > index
+                            const isCurrent = statusMeta.stepIndex === index
+                            return (
+                              <div
+                                key={step.status}
+                                className={`uv-order-step ${isCompleted ? 'completed' : ''} ${isCurrent ? 'current' : ''}`}
+                              >
+                                <div className="uv-order-step-head">
+                                  <span className="uv-order-step-dot">
+                                    {isCompleted ? '✓' : index + 1}
+                                  </span>
+                                  {index < ORDER_TRACKING_STEPS.length - 1 && (
+                                    <span
+                                      className={`uv-order-step-line ${isCompleted ? 'completed' : ''}`}
+                                    />
+                                  )}
+                                </div>
+                                <span className="uv-order-step-label">
+                                  {step.label}
+                                </span>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )}
+
+                      {/* Order Action Toolbar (Edit/Cancel before SHIPPING + Status Demo Advancement) */}
+                      <div className="uv-order-actions-toolbar">
+                        <div className="uv-order-actions-left">
+                          {statusMeta.editable && order.id ? (
+                            <>
+                              <button
+                                type="button"
+                                className="uv-crud-btn secondary"
+                                disabled={isOrderBusy}
+                                onClick={() =>
+                                  isEditingThisOrder
+                                    ? setEditingOrderId(null)
+                                    : startEditingOrder(order)
+                                }
+                              >
+                                {isEditingThisOrder
+                                  ? 'Cerrar edición'
+                                  : 'Editar pedido'}
+                              </button>
+                              <button
+                                type="button"
+                                className="uv-crud-btn danger"
+                                disabled={isOrderBusy}
+                                onClick={() =>
+                                  void handleCancelOrder(order.id!)
+                                }
+                              >
+                                {cancellingOrderId === order.id
+                                  ? 'Cancelando...'
+                                  : 'Cancelar pedido'}
+                              </button>
+                            </>
+                          ) : order.status !== 'CANCELLED' ? (
+                            <span className="uv-order-lock-note">
+                              {order.status === 'DELIVERED'
+                                ? '✓ Pedido entregado satisfactoriamente'
+                                : 'En ruta de envío · ya no se puede editar ni cancelar'}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        {statusMeta.nextStatus && order.id && (
+                          <button
+                            type="button"
+                            className="uv-order-advance-btn"
+                            disabled={isOrderBusy}
+                            onClick={() =>
+                              void handleAdvanceOrderStatus(
+                                order,
+                                statusMeta.nextStatus!,
+                              )
+                            }
+                          >
+                            {updatingStatusOrderId === order.id
+                              ? 'Actualizando...'
+                              : statusMeta.nextLabel}
+                          </button>
+                        )}
                       </div>
 
                       {order.status === 'PENDING_PAYMENT' && order.id && (
@@ -858,7 +1204,7 @@ function ProfilePage({
                           <button
                             type="button"
                             className="uv-crud-btn primary"
-                            disabled={payingOrderId !== null}
+                            disabled={isOrderBusy}
                             onClick={() =>
                               void payPendingOrder(order, 'PSE')
                             }
@@ -870,7 +1216,7 @@ function ProfilePage({
                           <button
                             type="button"
                             className="uv-crud-btn secondary"
-                            disabled={payingOrderId !== null}
+                            disabled={isOrderBusy}
                             onClick={() =>
                               void payPendingOrder(order, 'CARD')
                             }
@@ -880,6 +1226,148 @@ function ProfilePage({
                           <span>
                             Pago sandbox: no se realizan cobros reales.
                           </span>
+                        </div>
+                      )}
+
+                      {/* Inline Edit Panel (only before SHIPPING) */}
+                      {isEditingThisOrder && statusMeta.editable && (
+                        <div className="uv-order-edit-panel">
+                          <div className="uv-order-edit-header">
+                            <strong>Modificar pedido antes del envío</strong>
+                            <span>
+                              Cambia la dirección de entrega o retira productos
+                              que ya no desees.
+                            </span>
+                          </div>
+
+                          {user && user.addresses.length > 0 && (
+                            <label className="uv-crud-field">
+                              <span>Usar una de tus direcciones guardadas</span>
+                              <select
+                                value=""
+                                onChange={(event) => {
+                                  const picked = user.addresses.find(
+                                    (addr) => addr.id === event.target.value,
+                                  )
+                                  if (!picked) return
+                                  const calc = calculateShippingForAddress(picked)
+                                  setEditAddressDraft(
+                                    `${picked.label} · ${picked.address} · ${calc.distanceKm} km desde Univalle`,
+                                  )
+                                }}
+                              >
+                                <option value="">
+                                  -- Seleccionar dirección guardada --
+                                </option>
+                                {user.addresses.map((addr) => (
+                                  <option key={addr.id} value={addr.id}>
+                                    {addr.label} — {addr.address}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
+
+                          <label className="uv-crud-field">
+                            <span>Dirección de entrega corregida</span>
+                            <input
+                              type="text"
+                              maxLength={300}
+                              value={editAddressDraft}
+                              onChange={(event) =>
+                                setEditAddressDraft(event.target.value)
+                              }
+                              placeholder="Ej. Bloque E · Campus Meléndez"
+                            />
+                          </label>
+
+                          <div className="uv-order-edit-items">
+                            <span className="uv-order-edit-items-label">
+                              Productos del pedido ({order.items.length})
+                            </span>
+                            {order.items.length <= 1 ? (
+                              <p className="uv-order-edit-hint">
+                                Este pedido solo tiene un producto. Si ya no lo
+                                deseas, usa el botón{' '}
+                                <strong>Cancelar pedido</strong> para devolverlo
+                                al inventario.
+                              </p>
+                            ) : (
+                              <>
+                                <div className="uv-order-edit-items-list">
+                                  {order.items.map((item) => {
+                                    const marked =
+                                      editRemovedProductIds.includes(
+                                        item.productId,
+                                      )
+                                    const isLastRemaining =
+                                      !marked &&
+                                      order.items.length -
+                                        editRemovedProductIds.length <=
+                                        1
+                                    return (
+                                      <div
+                                        key={item.productId}
+                                        className={`uv-order-edit-item-row ${marked ? 'removed' : ''}`}
+                                      >
+                                        <div>
+                                          <strong>{item.name}</strong>
+                                          <span>
+                                            {item.quantity} x{' '}
+                                            {formatPrice(item.price)}
+                                          </span>
+                                        </div>
+                                        <button
+                                          type="button"
+                                          className={`uv-crud-btn ${marked ? 'secondary' : 'danger'}`}
+                                          disabled={isLastRemaining}
+                                          title={
+                                            isLastRemaining
+                                              ? 'El pedido debe conservar al menos un producto'
+                                              : undefined
+                                          }
+                                          onClick={() =>
+                                            toggleRemoveOrderItem(
+                                              item.productId,
+                                              order.items.length,
+                                            )
+                                          }
+                                        >
+                                          {marked ? 'Conservar' : 'Quitar'}
+                                        </button>
+                                      </div>
+                                    )
+                                  })}
+                                </div>
+                                <p className="uv-order-edit-hint">
+                                  Al guardar, el total se recalcula
+                                  automáticamente y los productos quitados
+                                  regresan al stock.
+                                </p>
+                              </>
+                            )}
+                          </div>
+
+                          <div className="uv-order-edit-footer">
+                            <button
+                              type="button"
+                              className="uv-crud-btn secondary"
+                              disabled={savingOrderEdit}
+                              onClick={() => setEditingOrderId(null)}
+                            >
+                              Descartar
+                            </button>
+                            <button
+                              type="button"
+                              className="uv-crud-btn primary"
+                              disabled={savingOrderEdit}
+                              onClick={() => void handleSaveOrderEdit(order)}
+                            >
+                              {savingOrderEdit
+                                ? 'Guardando cambios...'
+                                : 'Guardar cambios del pedido'}
+                            </button>
+                          </div>
                         </div>
                       )}
 

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { uploadProductImage } from '../../api/uploadsApi'
 import { DEFAULT_PRODUCT_IMAGE } from '../../types/product'
 import {
@@ -7,6 +7,12 @@ import {
   getCategoryConfig,
 } from '../../utils/productAttributes'
 import './CatalogPage.css'
+
+const copFormatter = new Intl.NumberFormat('es-CO', {
+  style: 'currency',
+  currency: 'COP',
+  maximumFractionDigits: 0,
+})
 
 export interface CatalogCategory {
   id: string
@@ -63,6 +69,25 @@ function AdminCatalogPanel({
   const [message, setMessage] = useState('')
   const [isError, setIsError] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [filePreviewUrl, setFilePreviewUrl] = useState('')
+  const [previewFailed, setPreviewFailed] = useState(false)
+
+  useEffect(() => {
+    if (!productImageFile) {
+      setFilePreviewUrl('')
+      return
+    }
+    const objectUrl = URL.createObjectURL(productImageFile)
+    setFilePreviewUrl(objectUrl)
+    setPreviewFailed(false)
+    return () => {
+      URL.revokeObjectURL(objectUrl)
+    }
+  }, [productImageFile])
+
+  const previewImageSrc = filePreviewUrl || productImage.trim()
+  const numericPrice = Number(productPrice)
+  const numericStock = Number(productStock)
 
   const isAdmin = role === 'ADMINISTRATIVO' || role === 'ADMINISTRADOR'
   const roleLabel = isAdmin
@@ -290,25 +315,23 @@ function AdminCatalogPanel({
         <div className="uv-subpage-hero">
           <div>
             <p className="uv-subpage-eyebrow">
-              NUEVA PUBLICACIÓN · {roleLabel.toUpperCase()}
+              Nueva publicación · {roleLabel}
             </p>
             <h1 id="admin-catalog-title" className="uv-subpage-title">
-              Crear Nuevo Producto
+              Crear producto
             </h1>
             <p className="uv-subpage-desc">
-              Selecciona una de las categorías oficiales del campus (Ropa,
-              Accesorios, Libros, Papelería, Tecnología, Comida, Bebida o
-              Deportes), configura sus características e inventario y publícalo
-              en el catálogo.
+              Completa la información de tu artículo, elige su categoría oficial
+              y revisa cómo se verá antes de publicarlo en el catálogo.
             </p>
           </div>
           {onOpenMyProducts && (
             <button
               type="button"
-              className="uv-admin-btn"
+              className="uv-crud-btn secondary"
               onClick={onOpenMyProducts}
             >
-              Ver Mis Productos →
+              Ver mis productos →
             </button>
           )}
         </div>
@@ -340,19 +363,19 @@ function AdminCatalogPanel({
           </div>
         )}
 
-        {/* Dedicated Product Creation Form Only */}
-        <section className="uv-crud-section">
-          <form className="uv-crud-card" onSubmit={createProduct}>
-            <div className="uv-crud-card-header">
-              <h2>Datos del Producto</h2>
-              <span>
-                Categoría activa:{' '}
-                <strong>{activeCategoryConfig.name}</strong> —{' '}
-                {activeCategoryConfig.description}
-              </span>
-            </div>
+        {/* Two-Column Remodeled Product Creation Layout */}
+        <form className="uv-create-layout" onSubmit={createProduct}>
+          {/* Left Column: Structured Form Cards */}
+          <div className="uv-create-main-col">
+            {/* Card 1: Basic Information */}
+            <section className="uv-crud-card">
+              <div className="uv-crud-card-header">
+                <div className="uv-section-title-group">
+                  <h2>Información básica</h2>
+                  <p>Nombre claro y descripción útil para los compradores</p>
+                </div>
+              </div>
 
-            <div className="uv-crud-grid-2">
               <label className="uv-crud-field">
                 <span>Nombre del producto</span>
                 <input
@@ -377,6 +400,29 @@ function AdminCatalogPanel({
               </label>
 
               <label className="uv-crud-field">
+                <span>Descripción detallada</span>
+                <textarea
+                  maxLength={800}
+                  rows={3}
+                  placeholder="Describe características, estado, materiales o detalles de entrega en campus..."
+                  value={productDescription}
+                  onChange={(event) => setProductDescription(event.target.value)}
+                />
+              </label>
+            </section>
+
+            {/* Card 2: Category & Specifications */}
+            <section className="uv-crud-card">
+              <div className="uv-crud-card-header">
+                <div className="uv-section-title-group">
+                  <h2>Categoría y especificaciones</h2>
+                  <p>
+                    Las opciones se adaptan automáticamente según la categoría
+                  </p>
+                </div>
+              </div>
+
+              <label className="uv-crud-field">
                 <span>Categoría oficial</span>
                 <select
                   required
@@ -393,118 +439,264 @@ function AdminCatalogPanel({
                   ))}
                 </select>
               </label>
-            </div>
 
-            {/* Category-Specific Dynamic Characteristic Chips */}
-            <div className="uv-crud-dynamic-box">
-              <span className="uv-crud-dynamic-title">
-                {activeCategoryConfig.optionLabel}:
-              </span>
-              <div className="uv-size-chips-row">
-                {activeCategoryConfig.options.map((opt) => {
-                  const isSelected = selectedOptions.includes(opt)
-                  return (
-                    <button
-                      key={opt}
-                      type="button"
-                      className={`uv-size-chip ${isSelected ? 'active' : ''}`}
-                      onClick={() => handleToggleNewOption(opt)}
-                    >
-                      {opt}
-                    </button>
-                  )
-                })}
+              <div className="uv-category-hint-bar">
+                <span>
+                  <strong>{activeCategoryConfig.name}:</strong>{' '}
+                  {activeCategoryConfig.description}
+                </span>
               </div>
-            </div>
 
-            <div className="uv-crud-grid-2">
-              <label className="uv-crud-field">
-                <span>{activeCategoryConfig.primaryField.label}</span>
-                <input
-                  maxLength={100}
-                  placeholder={activeCategoryConfig.primaryField.placeholder}
-                  value={newAttrPrimary}
-                  onChange={(e) => setNewAttrPrimary(e.target.value)}
-                />
-              </label>
-              <label className="uv-crud-field">
-                <span>{activeCategoryConfig.secondaryField.label}</span>
-                <input
-                  maxLength={100}
-                  placeholder={activeCategoryConfig.secondaryField.placeholder}
-                  value={newAttrSecondary}
-                  onChange={(e) => setNewAttrSecondary(e.target.value)}
-                />
-              </label>
-            </div>
+              {/* Category-Specific Dynamic Characteristic Chips */}
+              <div className="uv-crud-dynamic-box">
+                <span className="uv-crud-dynamic-title">
+                  {activeCategoryConfig.optionLabel}
+                </span>
+                <div className="uv-size-chips-row">
+                  {activeCategoryConfig.options.map((opt) => {
+                    const isSelected = selectedOptions.includes(opt)
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        className={`uv-size-chip ${isSelected ? 'active' : ''}`}
+                        onClick={() => handleToggleNewOption(opt)}
+                      >
+                        {opt}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
 
-            <label className="uv-crud-field">
-              <span>Descripción detallada del producto</span>
-              <textarea
-                maxLength={800}
-                rows={3}
-                placeholder="Describe características, detalles importantes o recomendaciones de entrega..."
-                value={productDescription}
-                onChange={(event) => setProductDescription(event.target.value)}
-              />
-            </label>
+              <div className="uv-crud-grid-2">
+                <label className="uv-crud-field">
+                  <span>{activeCategoryConfig.primaryField.label}</span>
+                  <input
+                    maxLength={100}
+                    placeholder={activeCategoryConfig.primaryField.placeholder}
+                    value={newAttrPrimary}
+                    onChange={(e) => setNewAttrPrimary(e.target.value)}
+                  />
+                </label>
+                <label className="uv-crud-field">
+                  <span>{activeCategoryConfig.secondaryField.label}</span>
+                  <input
+                    maxLength={100}
+                    placeholder={
+                      activeCategoryConfig.secondaryField.placeholder
+                    }
+                    value={newAttrSecondary}
+                    onChange={(e) => setNewAttrSecondary(e.target.value)}
+                  />
+                </label>
+              </div>
+            </section>
 
-            <div className="uv-crud-grid-4">
-              <label className="uv-crud-field">
-                <span>Precio (COP)</span>
+            {/* Card 3: Price & Inventory */}
+            <section className="uv-crud-card">
+              <div className="uv-crud-card-header">
+                <div className="uv-section-title-group">
+                  <h2>Precio e inventario</h2>
+                  <p>Define el valor en pesos colombianos y las unidades</p>
+                </div>
+              </div>
+
+              <div className="uv-crud-grid-2">
+                <label className="uv-crud-field">
+                  <span>Precio (COP)</span>
+                  <input
+                    required
+                    type="number"
+                    min="1"
+                    step="1"
+                    placeholder="45000"
+                    value={productPrice}
+                    onChange={(event) => setProductPrice(event.target.value)}
+                  />
+                  {productPrice && numericPrice > 0 && (
+                    <span className="uv-price-helper">
+                      Se mostrará como {copFormatter.format(numericPrice)}
+                    </span>
+                  )}
+                </label>
+
+                <label className="uv-crud-field">
+                  <span>Existencias disponibles (stock)</span>
+                  <input
+                    required
+                    type="number"
+                    min="0"
+                    step="1"
+                    placeholder="10"
+                    value={productStock}
+                    onChange={(event) => setProductStock(event.target.value)}
+                  />
+                </label>
+              </div>
+            </section>
+          </div>
+
+          {/* Right Sticky Column: Image Uploader & Live Catalog Preview */}
+          <aside className="uv-create-side-col">
+            <section className="uv-crud-card">
+              <div className="uv-crud-card-header">
+                <div className="uv-section-title-group">
+                  <h2>Imagen del producto</h2>
+                  <p>Sube un archivo o enlaza una URL</p>
+                </div>
+              </div>
+
+              <div className="uv-image-preview-frame">
+                {previewImageSrc && !previewFailed ? (
+                  <>
+                    <img
+                      src={previewImageSrc}
+                      alt={productName || 'Vista previa del producto'}
+                      onError={() => setPreviewFailed(true)}
+                    />
+                    <button
+                      type="button"
+                      className="uv-image-clear-btn"
+                      onClick={() => {
+                        setProductImageFile(null)
+                        setProductImage('')
+                        setPreviewFailed(false)
+                      }}
+                    >
+                      Quitar
+                    </button>
+                  </>
+                ) : (
+                  <div className="uv-image-preview-placeholder">
+                    <svg
+                      width="32"
+                      height="32"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <rect x="3" y="3" width="18" height="18" rx="3" />
+                      <circle cx="8.5" cy="8.5" r="1.5" />
+                      <polyline points="21 15 16 10 5 21" />
+                    </svg>
+                    <span>
+                      Sin imagen seleccionada · Se usará la imagen por defecto
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <label className="uv-file-upload-label">
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="17 8 12 3 7 8" />
+                  <line x1="12" y1="3" x2="12" y2="15" />
+                </svg>
+                <span>
+                  {productImageFile
+                    ? 'Cambiar imagen subida'
+                    : 'Subir imagen (PNG, JPG, WebP)'}
+                </span>
                 <input
-                  required
-                  type="number"
-                  min="1"
-                  step="1"
-                  placeholder="45000"
-                  value={productPrice}
-                  onChange={(event) => setProductPrice(event.target.value)}
+                  className="uv-file-upload-input"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(event) => {
+                    setProductImageFile(event.target.files?.[0] ?? null)
+                    setPreviewFailed(false)
+                  }}
                 />
               </label>
+
+              {productImageFile && (
+                <div className="uv-file-selected-chip">
+                  <span>{productImageFile.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => setProductImageFile(null)}
+                  >
+                    Quitar
+                  </button>
+                </div>
+              )}
+
               <label className="uv-crud-field">
-                <span>Existencias (Stock)</span>
-                <input
-                  required
-                  type="number"
-                  min="0"
-                  step="1"
-                  placeholder="10"
-                  value={productStock}
-                  onChange={(event) => setProductStock(event.target.value)}
-                />
-              </label>
-              <label className="uv-crud-field">
-                <span>URL de imagen (opcional)</span>
+                <span>O pegar URL de imagen (opcional)</span>
                 <input
                   type="url"
                   placeholder="https://..."
                   disabled={Boolean(productImageFile)}
                   value={productImage}
-                  onChange={(event) => setProductImage(event.target.value)}
+                  onChange={(event) => {
+                    setProductImage(event.target.value)
+                    setPreviewFailed(false)
+                  }}
                 />
               </label>
-              <label className="uv-crud-field">
-                <span>O subir imagen (PNG, JPG, WebP)</span>
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={(event) =>
-                    setProductImageFile(event.target.files?.[0] ?? null)
-                  }
-                />
-              </label>
-            </div>
+            </section>
 
-            <button
-              className="uv-crud-btn primary full"
-              type="submit"
-              disabled={saving}
-            >
-              {saving ? 'Publicando…' : '+ Publicar Producto en Catálogo'}
-            </button>
-          </form>
-        </section>
+            {/* Live Catalog Summary Card & Submit */}
+            <section className="uv-crud-card">
+              <div className="uv-crud-card-header">
+                <div className="uv-section-title-group">
+                  <h2>Vista previa</h2>
+                  <p>Resumen de tu publicación</p>
+                </div>
+              </div>
+
+              <div className="uv-live-catalog-preview">
+                <div className="uv-live-preview-top">
+                  <span className="uv-live-preview-cat">
+                    {activeCategoryConfig.name}
+                  </span>
+                  <span className="uv-mp-stock-pill">
+                    {productStock !== '' && !Number.isNaN(numericStock)
+                      ? `${Math.max(0, numericStock)} uds.`
+                      : 'Stock pendiente'}
+                  </span>
+                </div>
+                <p className="uv-live-preview-name">
+                  {productName.trim() || 'Nombre del producto'}
+                </p>
+                <span className="uv-live-preview-price">
+                  {productPrice && numericPrice > 0
+                    ? copFormatter.format(numericPrice)
+                    : '$ 0'}
+                </span>
+                {selectedOptions.length > 0 && (
+                  <div className="uv-live-preview-chips">
+                    {selectedOptions.slice(0, 5).map((opt) => (
+                      <span key={opt} className="uv-live-preview-chip">
+                        {opt}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <button
+                className="uv-crud-btn primary full"
+                type="submit"
+                disabled={saving}
+              >
+                {saving ? 'Publicando…' : 'Publicar producto en catálogo'}
+              </button>
+            </section>
+          </aside>
+        </form>
       </main>
     </div>
   )
